@@ -309,13 +309,22 @@ export function LandingPage() {
               <h2 id="championships-title" className="mt-2 text-3xl font-black sm:text-4xl">Campeonatos para todos os ritmos</h2>
               <p className="mt-3 text-muted">Acompanhe modalidade, categoria, formato e premiação antes de acessar a experiência demonstrativa.</p>
             </div>
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid min-w-0 gap-5 lg:grid-cols-2">
               {state.championships.map((championship) => {
                 const relatedCourt = featuredCourts.find((court) => court.modality === championship.modality) ?? featuredCourts[0];
                 return (
-                  <article key={championship.id} className="glass-panel card-hover grid overflow-hidden rounded-lg sm:grid-cols-[.8fr_1.2fr]">
-                    {relatedCourt && <CourtImage courtId={relatedCourt.id} courtName={relatedCourt.name} modality={championship.modality} className="h-full min-h-56 border-b border-line sm:border-b-0 sm:border-r" />}
-                    <div className="flex flex-col p-5 sm:p-6">
+                  <article key={championship.id} className="glass-panel card-hover flex min-w-0 flex-col overflow-hidden rounded-lg">
+                    {relatedCourt && (
+                      <div className="aspect-[16/9] w-full shrink-0 overflow-hidden border-b border-line">
+                        <CourtImage
+                          courtId={relatedCourt.id}
+                          courtName={relatedCourt.name}
+                          modality={championship.modality}
+                          className="!aspect-auto h-full w-full min-w-0 [&_img]:block"
+                        />
+                      </div>
+                    )}
+                    <div className="flex min-w-0 flex-1 flex-col p-5 sm:p-6">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className={`rounded-full border px-2.5 py-1 text-xs font-black ${championship.status === 'Inscrições abertas' ? 'border-neon/30 bg-neon/10 text-neon' : 'border-cyan/30 bg-cyan/10 text-cyan'}`}>{championship.status}</span>
                         <time className="text-xs font-bold text-muted" dateTime={championship.startDate}>{new Date(`${championship.startDate}T12:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })}</time>
