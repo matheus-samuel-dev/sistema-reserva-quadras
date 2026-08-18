@@ -24,6 +24,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -102,7 +103,7 @@ public class ProfessionalDemoSeeder {
                 32, "Duplas com fase de grupos e eliminatórias", "Troféus e R$ 2.500 em créditos PlaySpace",
                 new BigDecimal("95.00"), "Arena PlaySpace - Setor A", "São Paulo"
         );
-        seedChampionship(
+        var nightLeague = seedChampionship(
                 "Liga Society Night", "SOCIETY", LocalDate.now().plusDays(32),
                 LocalDate.now().plusDays(60), LocalDate.now().plusDays(20), ChampionshipStatus.INSCRICOES_ENCERRADAS,
                 16, "Pontos corridos e final", "Troféu e 30 dias de quadra", new BigDecimal("280.00"),
@@ -121,9 +122,23 @@ public class ProfessionalDemoSeeder {
                 "Studio Tênis", "São Paulo"
         );
 
-        seedEnrollment(open, marina);
-        seedEnrollment(ongoing, carlos);
-        seedEnrollment(completed, bia);
+        var activePlayers = users.findAll().stream()
+                .filter(user -> user.isActive() && user.getRole() == com.playspace.api.user.Role.CLIENTE)
+                .sorted(Comparator.comparing(AppUser::getEmail))
+                .toList();
+        for (int index = 0; index < activePlayers.size(); index++) {
+            var player = activePlayers.get(index);
+            if (index < 12) {
+                seedEnrollment(open, player);
+            }
+            if (index < 8) {
+                seedEnrollment(nightLeague, player);
+                seedEnrollment(ongoing, player);
+            }
+            if (index < 10) {
+                seedEnrollment(completed, player);
+            }
+        }
     }
 
     private void seedProfile(

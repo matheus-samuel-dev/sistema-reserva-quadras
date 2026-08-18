@@ -11,6 +11,7 @@ import com.playspace.api.notification.NotificationService;
 import com.playspace.api.payment.PaymentRepository;
 import com.playspace.api.payment.PaymentStatus;
 import com.playspace.api.settings.PlatformSettingsRepository;
+import com.playspace.api.settings.BusinessTimeService;
 import com.playspace.api.user.AppUser;
 import com.playspace.api.user.Role;
 import com.playspace.api.user.UserRepository;
@@ -50,6 +51,7 @@ public class ReservationService {
     private final AuditService audit;
     private final PlatformSettingsRepository settingsRepository;
     private final SportModalityService modalities;
+    private final BusinessTimeService businessTime;
 
     public ReservationService(
             ReservationRepository reservations,
@@ -59,7 +61,8 @@ public class ReservationService {
             NotificationService notifications,
             AuditService audit,
             PlatformSettingsRepository settingsRepository,
-            SportModalityService modalities
+            SportModalityService modalities,
+            BusinessTimeService businessTime
     ) {
         this.reservations = reservations;
         this.courts = courts;
@@ -69,6 +72,60 @@ public class ReservationService {
         this.audit = audit;
         this.settingsRepository = settingsRepository;
         this.modalities = modalities;
+        this.businessTime = businessTime;
+    }
+
+    @Transactional
+    public Reservation update(Long id, ReservationRequest request, AppUser actor) {
+        var reservation = getVisibleForUpdate(id, actor);
+        if (reservation.getStatus() != ReservationStatus.PENDENTE) {
+            throw new ConflictException("Somente reservas pendentes podem ser editadas.");
+        }
+        if (!LocalDateTime.of(reservation.getDate(), reservation.getStartTime()).isAfter(businessTime.now())) {
+            throw new ConflictException("Não é possível editar uma reserva cujo horário já começou.");
+        }
+
+        var client = resolveClient(request, actor);
+        validateWindow(request.date(), request.startTime(), request.endTime());
+        var court = courts.findByIdForUpdate(request.courtId())
+                .orElseThrow(() -> new NotFoundException("Quadra não encontrada."));
+        if (court.getStatus() != CourtStatus.DISPONIVEL) {
+            throw new BusinessException("A quadra selecionada não está disponível para reservas.");
+        }
+        modalities.requireActive(court.getModality());
+        validateCapacity(request.players(), court.getPlayerCapacity());
+        if (reservations.existsConflictExcluding(
+                court.getId(), request.date(), OCCUPYING_STATUSES, request.endTime(), request.startTime(), reservation.getId())) {
+            throw new ConflictException("Já existe uma reserva nesse horário para a quadra selecionada.");
+        }
+
+        var previousClient = reservation.getClient();
+        reservation.setClient(client);
+        reservation.setCourt(court);
+        reservation.setModality(court.getModality());
+        reservation.setDate(request.date());
+        reservation.setStartTime(request.startTime());
+        reservation.setEndTime(request.endTime());
+        reservation.setPlayers(request.players());
+        reservation.setPaymentMethod(request.paymentMethod());
+        reservation.setNotes(request.notes());
+        reservation.setTotalValue(calculateTotal(court.getPricePerHour(), request.startTime(), request.endTime()));
+        appendHistory(reservation, "Reserva editada por " + actor.getName());
+
+        payments.findByReservationIdAndStatusIn(reservation.getId(), List.of(PaymentStatus.PENDENTE))
+                .forEach(payment -> {
+                    payment.setAmount(reservation.getTotalValue());
+                    if (request.paymentMethod() != null) {
+                        payment.setMethod(request.paymentMethod());
+                    }
+                });
+        var saved = reservations.save(reservation);
+        notifications.create(client, "Reserva atualizada", "A reserva " + saved.getCode() + " foi atualizada.", "RESERVA");
+        if (!previousClient.getId().equals(client.getId())) {
+            notifications.create(previousClient, "Reserva transferida", "A reserva " + saved.getCode() + " foi atribuída a outro cliente.", "RESERVA");
+        }
+        audit.record(actor, "Editou a reserva " + saved.getCode(), "RESERVA");
+        return saved;
     }
 
     @Transactional
@@ -119,6 +176,7 @@ public class ReservationService {
             return reservation;
         }
         validateTransition(reservation.getStatus(), status);
+        validateStatusTime(reservation, status);
         if (isOccupying(status)) {
             lockCourtAndValidateConflict(reservation);
         }
@@ -142,7 +200,7 @@ public class ReservationService {
         }
         validateTransition(reservation.getStatus(), ReservationStatus.CANCELADA);
         var cancellationHours = settingsRepository.findFirstByOrderByIdAsc().map(item -> item.getCancellationRuleHours()).orElse(2);
-        if (actor.getRole() == Role.CLIENTE && LocalDateTime.of(reservation.getDate(), reservation.getStartTime()).minusHours(cancellationHours).isBefore(LocalDateTime.now())) {
+        if (actor.getRole() == Role.CLIENTE && LocalDateTime.of(reservation.getDate(), reservation.getStartTime()).minusHours(cancellationHours).isBefore(businessTime.now())) {
             throw new BusinessException("Cancelamento permitido até " + cancellationHours + " horas antes do horário reservado.");
         }
         reservation.setStatus(ReservationStatus.CANCELADA);
@@ -222,10 +280,10 @@ public class ReservationService {
         if (start.isBefore(opening) || end.isAfter(closing)) {
             throw new BusinessException("Reservas permitidas apenas entre " + opening + " e " + closing + ".");
         }
-        if (LocalDateTime.of(date, start).isBefore(LocalDateTime.now())) {
+        if (LocalDateTime.of(date, start).isBefore(businessTime.now())) {
             throw new BusinessException("Não é permitido reservar horários no passado.");
         }
-        if (date.isAfter(LocalDate.now().plusDays(maximumAdvanceDays))) {
+        if (date.isAfter(businessTime.today().plusDays(maximumAdvanceDays))) {
             throw new BusinessException("Reservas podem ser feitas com até " + maximumAdvanceDays + " dias de antecedência.");
         }
         if (settings != null && !List.of(settings.getOperatingDays().split(",")).contains(date.getDayOfWeek().name())) {
@@ -258,11 +316,23 @@ public class ReservationService {
                     || target == ReservationStatus.CONCLUIDA
                     || target == ReservationStatus.CANCELADA;
             case EM_ANDAMENTO -> target == ReservationStatus.CONCLUIDA;
-            case CANCELADA -> target == ReservationStatus.PENDENTE;
+            case CANCELADA -> false;
             case CONCLUIDA -> false;
         };
         if (!allowed) {
             throw new ConflictException("Transição de status inválida: " + current + " para " + target + ".");
+        }
+    }
+
+    private void validateStatusTime(Reservation reservation, ReservationStatus target) {
+        var now = businessTime.now();
+        if (target == ReservationStatus.EM_ANDAMENTO
+                && now.isBefore(LocalDateTime.of(reservation.getDate(), reservation.getStartTime()))) {
+            throw new BusinessException("A reserva só pode entrar em andamento após o horário inicial.");
+        }
+        if (target == ReservationStatus.CONCLUIDA
+                && now.isBefore(LocalDateTime.of(reservation.getDate(), reservation.getEndTime()))) {
+            throw new BusinessException("A reserva só pode ser concluída após o horário final.");
         }
     }
 
@@ -289,7 +359,12 @@ public class ReservationService {
 
     private void cancelLinkedPayments(Long reservationId) {
         var linkedPayments = payments.findByReservationIdAndStatusIn(reservationId, CANCELABLE_PAYMENT_STATUSES);
-        linkedPayments.forEach(payment -> payment.setStatus(PaymentStatus.CANCELADO));
+        linkedPayments.forEach(payment -> {
+            if (payment.getStatus() == PaymentStatus.APROVADO) {
+                payment.setRefundedAt(businessTime.nowWithOffset());
+            }
+            payment.setStatus(PaymentStatus.CANCELADO);
+        });
         payments.saveAll(linkedPayments);
     }
 

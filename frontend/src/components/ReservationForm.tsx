@@ -1,7 +1,7 @@
 import { AlertCircle, CalendarClock, CheckCircle2, CreditCard, LoaderCircle, Users, WalletCards } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppData } from '../contexts/AppDataContext';
-import type { PaymentMethod, ReservationFormInput, User, WeekDay } from '../lib/types';
+import type { PaymentMethod, Reservation, ReservationFormInput, User, WeekDay } from '../lib/types';
 
 const dateIso = (date: Date) => {
   const year = date.getFullYear();
@@ -11,7 +11,6 @@ const dateIso = (date: Date) => {
 };
 const todayIso = () => dateIso(new Date());
 const activeStatuses = ['Pendente', 'Confirmada', 'Em andamento'];
-const paymentMethods: PaymentMethod[] = ['PIX', 'Cartão de Crédito', 'Cartão de Débito'];
 const weekDays: WeekDay[] = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 
 const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -29,30 +28,35 @@ const minutesFromTime = (time: string) => {
 
 const timeFromMinutes = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
-export function ReservationForm({ actor, onCreated, initialValues }: { actor: User; onCreated: (reservationId: string) => void; initialValues?: Partial<ReservationFormInput> }) {
-  const { state, dataSource, createReservation, ensureAvailabilityRange } = useAppData();
+export function ReservationForm({ actor, onCreated, initialValues, reservation }: { actor: User; onCreated: (reservationId: string) => void; initialValues?: Partial<ReservationFormInput>; reservation?: Reservation }) {
+  const { state, dataSource, createReservation, updateReservation, ensureAvailabilityRange } = useAppData();
   const openingTime = state.settings.openingTime ?? state.settings.hours.split(' - ')[0] ?? '08:00';
   const closingTime = state.settings.closingTime ?? state.settings.hours.split(' - ')[1] ?? '22:00';
   const openingMinutes = minutesFromTime(openingTime);
   const closingMinutes = minutesFromTime(closingTime);
   const slotMinutes = Math.max(15, state.settings.slotMinutes ?? 60);
   const minimumReservationMinutes = Math.max(15, state.settings.minimumReservationMinutes || slotMinutes);
+  const minimumSlotDuration = Math.ceil(minimumReservationMinutes / slotMinutes) * slotMinutes;
   const maximumAdvanceDays = Math.max(1, state.settings.maximumAdvanceDays ?? 90);
   const operatingDays = state.settings.operatingDays ?? weekDays;
   const maxDate = dateIso(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() + maximumAdvanceDays));
   const preferredStartMinutes = Math.max(openingMinutes, openingMinutes + Math.ceil((18 * 60 - openingMinutes) / slotMinutes) * slotMinutes);
-  const defaultStartMinutes = preferredStartMinutes + minimumReservationMinutes <= closingMinutes ? preferredStartMinutes : openingMinutes;
+  const defaultStartMinutes = preferredStartMinutes + minimumSlotDuration <= closingMinutes ? preferredStartMinutes : openingMinutes;
   const availableCourts = state.courts.filter((court) => court.status === 'Disponível');
+  const paymentMethods: PaymentMethod[] = [
+    ...(state.settings.acceptPix !== false ? ['PIX' as const] : []),
+    ...(state.settings.acceptCard !== false ? ['Cartão de Crédito' as const, 'Cartão de Débito' as const] : [])
+  ];
   const [form, setForm] = useState<ReservationFormInput>(() => {
-    const startTime = initialValues?.startTime ?? timeFromMinutes(defaultStartMinutes);
-    const endTime = initialValues?.endTime ?? timeFromMinutes(Math.min(minutesFromTime(startTime) + minimumReservationMinutes, closingMinutes));
+    const startTime = initialValues?.startTime ?? reservation?.startTime ?? timeFromMinutes(defaultStartMinutes);
+    const endTime = initialValues?.endTime ?? reservation?.endTime ?? timeFromMinutes(Math.min(minutesFromTime(startTime) + minimumSlotDuration, closingMinutes));
     return {
-      clientId: actor.role === 'ADMIN' ? state.users.find((user) => user.role === 'CLIENTE')?.id : actor.id,
-      courtId: availableCourts[0]?.id ?? '',
-      date: todayIso(),
-      players: 4,
-      paymentMethod: 'PIX',
-      notes: '',
+      clientId: reservation?.clientId ?? (actor.role === 'ADMIN' ? state.users.find((user) => user.role === 'CLIENTE' && user.active)?.id : actor.id),
+      courtId: reservation?.courtId ?? availableCourts[0]?.id ?? '',
+      date: reservation?.date ?? todayIso(),
+      players: reservation?.players ?? 4,
+      paymentMethod: paymentMethods.includes(reservation?.paymentMethod ?? 'PIX') ? reservation?.paymentMethod ?? 'PIX' : paymentMethods[0] ?? 'PIX',
+      notes: reservation?.notes ?? '',
       ...initialValues,
       startTime,
       endTime
@@ -111,11 +115,11 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
 
   const conflict = useMemo(
     () =>
-      state.reservations.find((reservation) => {
-        if (reservation.courtId !== form.courtId || reservation.date !== form.date || !activeStatuses.includes(reservation.status)) return false;
-        return form.startTime < reservation.endTime && form.endTime > reservation.startTime;
+      state.reservations.find((candidate) => {
+        if (candidate.id === reservation?.id || candidate.courtId !== form.courtId || candidate.date !== form.date || !activeStatuses.includes(candidate.status)) return false;
+        return form.startTime < candidate.endTime && form.endTime > candidate.startTime;
       }),
-    [form.courtId, form.date, form.endTime, form.startTime, state.reservations]
+    [form.courtId, form.date, form.endTime, form.startTime, reservation?.id, state.reservations]
   );
 
   const validation = useMemo(() => {
@@ -127,6 +131,8 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
     if (durationMinutes > 0 && durationMinutes < minimumReservationMinutes) messages.push(`A duração mínima da reserva é de ${minimumReservationMinutes} minutos.`);
     if (form.startTime < openingTime || form.endTime > closingTime) messages.push(`Reservas permitidas apenas entre ${openingTime} e ${closingTime}.`);
     if ((minutesFromTime(form.startTime) - openingMinutes) % slotMinutes !== 0) messages.push(`O horário inicial deve seguir intervalos de ${slotMinutes} minutos a partir das ${openingTime}.`);
+    if ((minutesFromTime(form.endTime) - openingMinutes) % slotMinutes !== 0) messages.push(`O horário final deve seguir intervalos de ${slotMinutes} minutos a partir das ${openingTime}.`);
+    if (paymentMethods.length === 0) messages.push('Nenhuma forma de pagamento online está habilitada.');
     if (!selectedDate) messages.push('Informe uma data válida.');
     if (selectedDate && !operatingDays.includes(weekDays[selectedDate.getDay()])) messages.push('A unidade não funciona no dia da semana selecionado.');
     if (form.date > maxDate) messages.push(`Reservas podem ser feitas com no máximo ${maximumAdvanceDays} dias de antecedência.`);
@@ -134,7 +140,7 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
     if (selectedCourt && form.players > selectedCourt.playerCapacity) messages.push(`Capacidade máxima: ${selectedCourt.playerCapacity} jogadores.`);
     if (conflict) messages.push(`Conflito com ${conflict.code} (${conflict.startTime} - ${conflict.endTime}).`);
     return messages;
-  }, [closingTime, conflict, durationMinutes, form.clientId, form.courtId, form.date, form.endTime, form.players, form.startTime, maxDate, maximumAdvanceDays, minimumReservationMinutes, openingMinutes, openingTime, operatingDays, selectedCourt, slotMinutes]);
+  }, [closingTime, conflict, durationMinutes, form.clientId, form.courtId, form.date, form.endTime, form.players, form.startTime, maxDate, maximumAdvanceDays, minimumReservationMinutes, openingMinutes, openingTime, operatingDays, paymentMethods.length, selectedCourt, slotMinutes]);
 
   const availabilityReady = dataSource !== 'api' || (availabilityState === 'ready' && verifiedDate === form.date);
 
@@ -164,8 +170,10 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
         }
         setSubmitting(true);
         try {
-          const created = await createReservation(form, actor);
-          onCreated(created.id);
+          const saved = reservation
+            ? await updateReservation(reservation.id, form, actor)
+            : await createReservation(form, actor);
+          onCreated(saved.id);
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Não foi possível criar a reserva.');
         } finally {
@@ -178,7 +186,7 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
           <label className="grid gap-2 text-sm font-semibold">
             Cliente
             <select className="form-control" value={form.clientId} onChange={(event) => update('clientId', event.target.value)} aria-label="Cliente da reserva">
-              {state.users.filter((user) => user.role === 'CLIENTE').map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+              {state.users.filter((user) => user.role === 'CLIENTE' && user.active).map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
             </select>
           </label>
         )}
@@ -224,6 +232,7 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
           </button>
         ))}
       </div>
+      {paymentMethods.length === 0 && <p className="rounded-lg border border-amber/30 bg-amber/10 p-3 text-sm text-amber" role="alert">Nenhuma forma de pagamento online está habilitada. Ative PIX ou cartão nas configurações antes de criar reservas.</p>}
 
       <label className="grid gap-2 text-sm font-semibold">
         Observações
@@ -268,7 +277,7 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
       {validation.length === 0 && availabilityReady && (
         <div className="flex items-center gap-2 rounded-lg border border-neon/30 bg-neon/10 p-3 text-sm text-neon">
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-          Horário disponível. A reserva será criada como pendente até o pagamento.
+          Horário disponível. A reserva {reservation ? 'será atualizada' : 'será criada como pendente até o pagamento'}.
         </div>
       )}
       {(error || validation.length > 0) && (
@@ -277,7 +286,7 @@ export function ReservationForm({ actor, onCreated, initialValues }: { actor: Us
         </div>
       )}
       <button className="neon-button rounded-lg px-5 py-3 font-black disabled:cursor-not-allowed disabled:opacity-60" disabled={submitting || validation.length > 0 || !availabilityReady} type="submit">
-        {submitting ? 'Criando reserva...' : dataSource === 'api' && availabilityState === 'loading' ? 'Verificando horário...' : 'Criar reserva'}
+        {submitting ? (reservation ? 'Salvando alterações...' : 'Criando reserva...') : dataSource === 'api' && availabilityState === 'loading' ? 'Verificando horário...' : reservation ? 'Salvar alterações' : 'Criar reserva'}
       </button>
     </form>
   );

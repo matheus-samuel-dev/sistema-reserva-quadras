@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.playspace.api.community.CommunityPostRepository;
+import com.playspace.api.court.CourtRepository;
+import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -26,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 class CommunityPrivacyIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired CommunityPostRepository posts;
+    @Autowired CourtRepository courts;
 
     @Test
     @WithUserDetails("cliente@playspace.com")
@@ -65,10 +68,10 @@ class CommunityPrivacyIntegrationTest {
                 .andExpect(jsonPath("$[0].playerName").exists())
                 .andExpect(jsonPath("$[0].player").doesNotExist());
 
-        mvc.perform(get("/api/community/championships"))
+        mvc.perform(get("/api/championships"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].bracket").isArray())
-                .andExpect(jsonPath("$[0].bracketDemo").doesNotExist());
+                .andExpect(jsonPath("$.content[0].courtId").exists())
+                .andExpect(jsonPath("$.content[0].court").doesNotExist());
 
         mvc.perform(get("/api/community/achievements/my"))
                 .andExpect(status().isOk())
@@ -78,7 +81,7 @@ class CommunityPrivacyIntegrationTest {
 
     @Test
     @WithUserDetails("admin@playspace.com")
-    void likeAndChampionshipCreationReturnResponseDtos() throws Exception {
+    void likeAndCanonicalChampionshipCreationReturnResponseDtos() throws Exception {
         var post = posts.findTop20ByOrderByCreatedAtDesc().get(0);
         mvc.perform(post("/api/community/feed/{id}/like", post.getId()))
                 .andExpect(status().isOk())
@@ -86,24 +89,38 @@ class CommunityPrivacyIntegrationTest {
                 .andExpect(jsonPath("$.authorName").exists())
                 .andExpect(jsonPath("$.author").doesNotExist());
 
-        mvc.perform(post("/api/community/championships")
+        var court = courts.findAll().get(0);
+        var start = LocalDate.now().plusMonths(6);
+        mvc.perform(post("/api/championships")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "name": "Copa de Integracao",
-                                  "modality": "BEACH_TENNIS",
-                                  "startDate": "2030-01-20",
-                                  "categories": "Misto",
-                                  "prize": "Trofeu",
-                                  "status": "Inscricoes abertas",
-                                  "regulation": "Fase unica.",
-                                  "bracketDemo": "Semifinais -> Final"
+                                  "description": "Campeonato criado pelo contrato canônico.",
+                                  "modality": "%s",
+                                  "courtId": %d,
+                                  "location": "PlaySpace Centro",
+                                  "city": "São Paulo",
+                                  "startDate": "%s",
+                                  "endDate": "%s",
+                                  "registrationDeadline": "%s",
+                                  "maxParticipants": 16,
+                                  "format": "Eliminatória simples",
+                                  "prize": "Troféu",
+                                  "registrationFee": 80.00,
+                                  "regulation": "Fase única com partidas eliminatórias.",
+                                  "bracket": "Semifinais -> Final",
+                                  "initialStatus": "RASCUNHO"
                                 }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.bracket").isArray())
-                .andExpect(jsonPath("$.bracket[0]").value("Semifinais"))
-                .andExpect(jsonPath("$.bracketDemo").doesNotExist());
+                                """.formatted(court.getModality(), court.getId(), start, start.plusDays(2), start.minusDays(20))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.courtId").value(court.getId()))
+                .andExpect(jsonPath("$.bracket").value("Semifinais -> Final"))
+                .andExpect(jsonPath("$.court").doesNotExist())
+                .andExpect(jsonPath("$.enrollments").doesNotExist());
+
+        mvc.perform(get("/api/community/championships"))
+                .andExpect(status().isNotFound());
     }
 
     @Test

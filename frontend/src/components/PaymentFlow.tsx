@@ -1,9 +1,9 @@
 import { CheckCircle2, Copy, CreditCard, LockKeyhole, QrCode, WalletCards } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAppData } from '../contexts/AppDataContext';
 import type { PaymentMethod, Reservation } from '../lib/types';
 
-const methods: Array<{ value: PaymentMethod; label: string; detail: string }> = [
+const allMethods: Array<{ value: PaymentMethod; label: string; detail: string }> = [
   { value: 'PIX', label: 'PIX', detail: 'Aprovação imediata' },
   { value: 'Cartão de Crédito', label: 'Cartão de Crédito', detail: 'Até 12x demo' },
   { value: 'Cartão de Débito', label: 'Cartão de Débito', detail: 'Débito aprovado na hora' }
@@ -12,12 +12,21 @@ const methods: Array<{ value: PaymentMethod; label: string; detail: string }> = 
 const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 export function PaymentFlow({ reservation, onPaid }: { reservation: Reservation; onPaid: () => void }) {
-  const { payReservation } = useAppData();
-  const [method, setMethod] = useState<PaymentMethod>(reservation.paymentMethod);
+  const { state, payReservation } = useAppData();
+  const methods = useMemo(
+    () => allMethods.filter((item) => item.value === 'PIX' ? state.settings.acceptPix !== false : state.settings.acceptCard !== false),
+    [state.settings.acceptCard, state.settings.acceptPix]
+  );
+  const [method, setMethod] = useState<PaymentMethod>(() => methods.some((item) => item.value === reservation.paymentMethod) ? reservation.paymentMethod : methods[0]?.value ?? 'PIX');
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const pixCode = `PLAYSPACE-DEMO-${reservation.code}-${reservation.totalValue.toFixed(2)}`;
+  const selectedMethodAvailable = methods.some((item) => item.value === method);
+
+  useEffect(() => {
+    if (!methods.some((item) => item.value === method) && methods[0]) setMethod(methods[0].value);
+  }, [method, methods]);
 
   const copyPixCode = async () => {
     setError('');
@@ -95,7 +104,8 @@ export function PaymentFlow({ reservation, onPaid }: { reservation: Reservation;
           </label>
         ))}
       </fieldset>
-      {method === 'PIX' && (
+      {methods.length === 0 && <div className="rounded-lg border border-amber/30 bg-amber/10 p-3 text-sm text-amber" role="alert">Nenhuma forma de pagamento online está habilitada. Solicite ao administrador que ative PIX ou cartão.</div>}
+      {selectedMethodAvailable && method === 'PIX' && (
         <div className="soft-panel rounded-lg p-4">
           <p className="text-sm font-bold">PIX demo</p>
           <div className="mt-3 grid aspect-square max-w-40 place-items-center rounded-lg border border-neon/30 bg-[repeating-linear-gradient(45deg,rgba(124,255,79,.18)_0_6px,transparent_6px_12px)]">
@@ -121,7 +131,7 @@ export function PaymentFlow({ reservation, onPaid }: { reservation: Reservation;
       {error && <div className="rounded-lg border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-[var(--danger)]" role="alert">{error}</div>}
       <button
         className="neon-button inline-flex items-center justify-center gap-2 rounded-lg px-5 py-3 font-black disabled:cursor-wait disabled:opacity-70"
-        disabled={processing}
+        disabled={processing || !selectedMethodAvailable}
         type="button"
         onClick={async () => {
           setError('');
@@ -137,7 +147,7 @@ export function PaymentFlow({ reservation, onPaid }: { reservation: Reservation;
         }}
       >
         <LockKeyhole className="h-4 w-4" aria-hidden="true" />
-        {processing ? 'Processando pagamento...' : `Pagar com ${method}`}
+        {processing ? 'Processando pagamento...' : selectedMethodAvailable ? `Pagar com ${method}` : 'Pagamento indisponível'}
       </button>
     </div>
   );

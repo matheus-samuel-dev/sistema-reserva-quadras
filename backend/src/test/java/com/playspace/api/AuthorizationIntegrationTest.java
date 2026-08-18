@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.playspace.api.court.CourtRepository;
 import com.playspace.api.court.CourtStatus;
+import com.playspace.api.court.Court;
 import com.playspace.api.notification.NotificationRepository;
 import com.playspace.api.security.AuthService;
 import com.playspace.api.security.LoginRequest;
@@ -330,7 +331,16 @@ class AuthorizationIntegrationTest {
     @Test
     @WithUserDetails("admin@playspace.com")
     void deletingCourtArchivesItWithoutRemovingHistoryTarget() throws Exception {
-        var court = courts.findByStatus(CourtStatus.DISPONIVEL).get(0);
+        var court = new Court();
+        court.setName("Quadra sem agenda futura");
+        court.setModality("TENIS");
+        court.setDescription("Quadra isolada para validar arquivamento seguro.");
+        court.setPricePerHour(java.math.BigDecimal.valueOf(100));
+        court.setPlayerCapacity(4);
+        court.setStatus(CourtStatus.DISPONIVEL);
+        court.setLocation("Setor de testes");
+        court.setRating(4.5);
+        court = courts.saveAndFlush(court);
 
         mvc.perform(delete("/api/courts/{id}", court.getId()))
                 .andExpect(status().isNoContent());

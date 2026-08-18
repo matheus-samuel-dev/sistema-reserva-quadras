@@ -83,7 +83,7 @@ public class ProfileService {
     public void changePassword(ChangePasswordRequest request) {
         var user = currentUser.user();
         if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
-            throw new BusinessException("A senha atual esta incorreta.");
+            throw new BusinessException("A senha atual está incorreta.");
         }
         passwordPolicy.validateConfirmation(request.newPassword(), request.newPasswordConfirmation());
         if (passwordEncoder.matches(request.newPassword(), user.getPassword())) {

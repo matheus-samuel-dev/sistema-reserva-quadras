@@ -2,6 +2,7 @@ package com.playspace.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.playspace.api.config.LegacyConstraintNameCallback;
 import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
@@ -111,6 +112,7 @@ class SchemaMigrationIntegrationTest {
         Flyway.configure()
                 .dataSource(url, "sa", "")
                 .locations("classpath:db/migration")
+                .callbacks(new LegacyConstraintNameCallback())
                 .load()
                 .migrate();
 
@@ -131,5 +133,57 @@ class SchemaMigrationIntegrationTest {
                 where sports.user_id = ?
                 """, Integer.class, userId
         )).isEqualTo(4);
+    }
+
+    @Test
+    void demoBaselineAdoptsLegacyHibernateSchemaWithoutDeletingData() {
+        var url = "jdbc:h2:mem:playspace-hibernate-constraints-" + java.util.UUID.randomUUID()
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+        Flyway.configure()
+                .dataSource(url, "sa", "")
+                .locations("classpath:db/migration")
+                .target(MigrationVersion.fromVersion("1"))
+                .load()
+                .migrate();
+
+        var legacy = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        legacy.update("""
+                insert into users (
+                    name, email, password, role, active, reservations_done, matches_played,
+                    hours_on_court, attendance_rate, created_at, updated_at
+                ) values (?, ?, ?, 'CLIENTE', true, 0, 0, 0, 100, current_timestamp, current_timestamp)
+                """, "Pessoa preservada", "preservado@playspace.test", "hash");
+        legacy.execute("alter table users drop constraint ck_users_favorite_modality");
+        legacy.execute("alter table users add constraint users_favorite_modality_check check (favorite_modality is null or favorite_modality in ('BEACH_TENNIS','FUTEVOLEI','SOCIETY','TENIS','VOLEI','BASQUETE'))");
+        legacy.execute("alter table court drop constraint ck_court_modality");
+        legacy.execute("alter table court add constraint court_modality_check check (modality in ('BEACH_TENNIS','FUTEVOLEI','SOCIETY','TENIS','VOLEI','BASQUETE'))");
+        legacy.execute("alter table reservation drop constraint ck_reservation_modality");
+        legacy.execute("alter table reservation add constraint reservation_modality_check check (modality in ('BEACH_TENNIS','FUTEVOLEI','SOCIETY','TENIS','VOLEI','BASQUETE'))");
+        legacy.execute("alter table partner_ad drop constraint ck_partner_ad_modality");
+        legacy.execute("alter table partner_ad add constraint partner_ad_modality_check check (modality in ('BEACH_TENNIS','FUTEVOLEI','SOCIETY','TENIS','VOLEI','BASQUETE'))");
+        legacy.execute("alter table championship drop constraint ck_championship_modality");
+        legacy.execute("alter table championship add constraint championship_modality_check check (modality in ('BEACH_TENNIS','FUTEVOLEI','SOCIETY','TENIS','VOLEI','BASQUETE'))");
+        legacy.execute("drop table flyway_schema_history");
+
+        Flyway.configure()
+                .dataSource(url, "sa", "")
+                .locations("classpath:db/migration")
+                .baselineOnMigrate(true)
+                .baselineVersion(MigrationVersion.fromVersion("1"))
+                .callbacks(new LegacyConstraintNameCallback())
+                .load()
+                .migrate();
+
+        assertThat(legacy.queryForObject("select count(*) from sport_modality", Integer.class)).isEqualTo(6);
+        assertThat(legacy.queryForObject(
+                "select count(*) from users where email = 'preservado@playspace.test'", Integer.class
+        )).isEqualTo(1);
+        assertThat(legacy.queryForList(
+                "select constraint_name from information_schema.table_constraints where constraint_type = 'CHECK'",
+                String.class
+        )).doesNotContain(
+                "users_favorite_modality_check", "court_modality_check", "reservation_modality_check",
+                "partner_ad_modality_check", "championship_modality_check"
+        );
     }
 }

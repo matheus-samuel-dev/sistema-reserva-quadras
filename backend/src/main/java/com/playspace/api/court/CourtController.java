@@ -1,9 +1,13 @@
 package com.playspace.api.court;
 
 import com.playspace.api.common.AuditService;
+import com.playspace.api.common.ConflictException;
 import com.playspace.api.common.NotFoundException;
 import com.playspace.api.modality.SportModalityService;
+import com.playspace.api.reservation.ReservationRepository;
+import com.playspace.api.reservation.ReservationStatus;
 import com.playspace.api.security.CurrentUserService;
+import com.playspace.api.settings.BusinessTimeService;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -22,17 +26,33 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/courts")
 public class CourtController {
+    private static final List<ReservationStatus> OCCUPYING_STATUSES = List.of(
+            ReservationStatus.PENDENTE,
+            ReservationStatus.CONFIRMADA,
+            ReservationStatus.EM_ANDAMENTO
+    );
+
     private final CourtRepository courts;
+    private final ReservationRepository reservations;
     private final CurrentUserService currentUser;
     private final AuditService audit;
     private final SportModalityService modalities;
+    private final BusinessTimeService businessTime;
 
-    public CourtController(CourtRepository courts, CurrentUserService currentUser, AuditService audit,
-                           SportModalityService modalities) {
+    public CourtController(
+            CourtRepository courts,
+            ReservationRepository reservations,
+            CurrentUserService currentUser,
+            AuditService audit,
+            SportModalityService modalities,
+            BusinessTimeService businessTime
+    ) {
         this.courts = courts;
+        this.reservations = reservations;
         this.currentUser = currentUser;
         this.audit = audit;
         this.modalities = modalities;
+        this.businessTime = businessTime;
     }
 
     @GetMapping
@@ -60,7 +80,10 @@ public class CourtController {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public Court update(@PathVariable Long id, @Valid @RequestBody Court payload) {
-        var court = courts.findById(id).orElseThrow(() -> new NotFoundException("Quadra não encontrada."));
+        var court = courts.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException("Quadra não encontrada."));
+        if (court.getStatus() == CourtStatus.DISPONIVEL && payload.getStatus() != CourtStatus.DISPONIVEL) {
+            ensureNoFutureReservations(court.getId());
+        }
         court.setName(payload.getName());
         court.setModality(modalities.requireActive(payload.getModality()).getCode());
         court.setDescription(payload.getDescription());
@@ -82,9 +105,19 @@ public class CourtController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     public void delete(@PathVariable Long id) {
-        var court = courts.findById(id).orElseThrow(() -> new NotFoundException("Quadra não encontrada."));
+        var court = courts.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException("Quadra não encontrada."));
+        ensureNoFutureReservations(court.getId());
         court.setStatus(CourtStatus.INDISPONIVEL);
         courts.save(court);
         audit.record(currentUser.user(), "Inativou a quadra " + court.getName(), "QUADRA");
+    }
+
+    private void ensureNoFutureReservations(Long courtId) {
+        var now = businessTime.now();
+        if (reservations.existsFutureOccupyingForCourt(courtId, OCCUPYING_STATUSES, now.toLocalDate(), now.toLocalTime())) {
+            throw new ConflictException(
+                    "A quadra possui reservas futuras ativas. Cancele ou transfira essas reservas antes de indisponibilizá-la."
+            );
+        }
     }
 }

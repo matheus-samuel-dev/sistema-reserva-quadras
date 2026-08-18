@@ -1,4 +1,4 @@
-import { CalendarDays, Edit3, MapPin, Plus, Search, ShieldCheck, Trash2, Trophy, Users } from 'lucide-react';
+import { CalendarDays, Edit3, LoaderCircle, MapPin, Plus, Search, ShieldCheck, Trash2, Trophy, Users } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import { Avatar } from '../../components/Avatar';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -27,8 +27,8 @@ const transitions: Record<string, string[]> = {
 };
 const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const formatDate = (value?: string) => value ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium' }).format(new Date(`${value}T12:00:00`)) : 'A definir';
-const today = () => new Date().toISOString().slice(0, 10);
-const datePlus = (days: number) => { const value = new Date(); value.setDate(value.getDate() + days); return value.toISOString().slice(0, 10); };
+const localDateIso = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+const datePlus = (days: number) => { const value = new Date(); value.setDate(value.getDate() + days); return localDateIso(value); };
 
 const blankChampionship = (modality: Modality, courtId = ''): Championship => ({
   id: '', name: '', description: '', modality, courtId, courtName: '', location: '', city: 'São Paulo',
@@ -66,8 +66,10 @@ export function ChampionshipsPage() {
   const [deleteId, setDeleteId] = useState('');
   const [cancelEnrollmentId, setCancelEnrollmentId] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [participantsLoading, setParticipantsLoading] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+  const [toastTone, setToastTone] = useState<'success' | 'danger'>('success');
   if (!user) return null;
   const isAdmin = user.role === 'ADMIN';
   const detail = state.championships.find((item) => item.id === detailId);
@@ -104,8 +106,10 @@ export function ChampionshipsPage() {
 
   const openDetail = async (item: Championship) => {
     setDetailId(item.id); setError('');
+    setParticipantsLoading(true);
     try { await loadChampionshipParticipants(item.id); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível carregar participantes.'); }
+    finally { setParticipantsLoading(false); }
   };
 
   const updateStatus = async (target: string) => {
@@ -118,8 +122,8 @@ export function ChampionshipsPage() {
 
   const enroll = async (item: Championship) => {
     setSubmitting(true); setError('');
-    try { await registerChampionship(item.id, user); setToast(`Inscrição confirmada em ${item.name}.`); }
-    catch (reason) { setToast(reason instanceof Error ? reason.message : 'Não foi possível realizar a inscrição.'); }
+    try { await registerChampionship(item.id, user); setToastTone('success'); setToast(`Inscrição confirmada em ${item.name}.`); }
+    catch (reason) { setToastTone('danger'); setToast(reason instanceof Error ? reason.message : 'Não foi possível realizar a inscrição.'); }
     finally { setSubmitting(false); }
   };
 
@@ -176,7 +180,7 @@ export function ChampionshipsPage() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{[['Período', `${formatDate(detail.startDate)} — ${formatDate(detail.endDate)}`], ['Inscrições até', formatDate(detail.registrationDeadline)], ['Participantes', `${detail.enrolledParticipants ?? participants.length}/${detail.maxParticipants ?? '—'}`], ['Valor', currency(detail.registrationFee ?? 0)]].map(([label, value]) => <div key={label} className="soft-panel rounded-lg p-3"><p className="text-xs text-muted">{label}</p><strong className="mt-1 block text-sm">{value}</strong></div>)}</div>
         <section><h3 className="font-black">Regulamento</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-muted">{detail.regulation}</p></section>
         <section><h3 className="font-black">Tabela e confrontos</h3><div className="mt-3 grid gap-2">{detail.bracket.length ? detail.bracket.map((round, index) => <div key={`${round}-${index}`} className="soft-panel rounded-lg p-3 text-sm"><span className="mr-2 font-black text-neon">{index + 1}.</span>{round}</div>) : <p className="text-sm text-muted">A tabela será publicada pela organização.</p>}</div></section>
-        <section><h3 className="font-black">Participantes</h3><div className="mt-3 grid gap-2 sm:grid-cols-2">{participants.map((entry) => <div key={entry.id} className="soft-panel flex items-center gap-3 rounded-lg p-3"><Avatar name={entry.playerName} src={entry.playerAvatarUrl} size={36} /><div><p className="font-bold">{entry.playerName}</p><p className="text-xs text-muted">Inscrição ativa</p></div></div>)}{participants.length === 0 && <p className="text-sm text-muted">Nenhum participante disponível nesta visualização.</p>}</div></section>
+        <section><h3 className="font-black">Participantes</h3><div className="mt-3 grid gap-2 sm:grid-cols-2">{participantsLoading && <p className="flex items-center gap-2 text-sm text-muted" role="status"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Carregando participantes...</p>}{!participantsLoading && participants.map((entry) => <div key={entry.id} className="soft-panel flex items-center gap-3 rounded-lg p-3"><Avatar name={entry.playerName} src={entry.playerAvatarUrl} size={36} /><div><p className="font-bold">{entry.playerName}</p><p className="text-xs text-muted">Inscrição ativa</p></div></div>)}{!participantsLoading && participants.length === 0 && <p className="text-sm text-muted">Nenhum participante disponível nesta visualização.</p>}</div></section>
         {error && <p className="rounded-lg border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-[var(--danger)]" role="alert">{error}</p>}
         {isAdmin ? <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4"><div className="flex flex-wrap gap-2">{transitions[detail.status]?.map((target) => <button key={target} className={`min-h-11 rounded-lg px-3 py-2 text-sm font-black ${target === 'CANCELADO' ? 'border border-rose-400/35 bg-rose-400/10 text-[var(--danger)]' : 'ghost-button'}`} type="button" disabled={submitting} onClick={() => void updateStatus(target)}>{statusLabels[target]}</button>)}</div><div className="flex gap-2">{!['CONCLUIDO', 'CANCELADO'].includes(detail.status) && <button className="ghost-button inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold" type="button" onClick={() => openEdit(detail)}><Edit3 className="h-4 w-4" /> Editar</button>}{['RASCUNHO', 'CANCELADO'].includes(detail.status) && <button className="ghost-button inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-[var(--danger)]" type="button" onClick={() => setDeleteId(detail.id)}><Trash2 className="h-4 w-4" /> Excluir</button>}</div></div>
           : <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">{(detail.currentUserEnrolled || state.championshipEnrollments.some((entry) => entry.championshipId === detail.id && entry.playerId === user.id && entry.status === 'ATIVA')) ? <button className="ghost-button min-h-11 rounded-lg px-4 py-2 font-bold text-[var(--danger)]" type="button" onClick={() => setCancelEnrollmentId(detail.id)}>Cancelar inscrição</button> : detail.status === 'INSCRICOES_ABERTAS' && <button className="neon-button min-h-11 rounded-lg px-4 py-2 font-black" type="button" onClick={() => void enroll(detail)}>Realizar inscrição</button>}</div>}
@@ -185,6 +189,6 @@ export function ChampionshipsPage() {
 
     <ConfirmDialog open={Boolean(deleteId)} title="Excluir campeonato?" description="O campeonato será removido permanentemente. Apenas rascunhos ou eventos cancelados sem inscrições ativas podem ser excluídos." confirmLabel="Excluir campeonato" onClose={() => setDeleteId('')} onConfirm={async () => { await removeChampionship(deleteId, user); setDeleteId(''); setDetailId(''); setToast('Campeonato excluído.'); }} />
     <ConfirmDialog open={Boolean(cancelEnrollmentId)} title="Cancelar inscrição?" description="Sua vaga será liberada para outro jogador. O cancelamento só é permitido antes do início do campeonato." confirmLabel="Cancelar inscrição" onClose={() => setCancelEnrollmentId('')} onConfirm={async () => { await cancelChampionshipEnrollment(cancelEnrollmentId, user); setCancelEnrollmentId(''); setToast('Inscrição cancelada.'); }} />
-    <Toast message={toast} onClose={() => setToast('')} />
+    <Toast message={toast} tone={toastTone} onClose={() => setToast('')} />
   </>;
 }

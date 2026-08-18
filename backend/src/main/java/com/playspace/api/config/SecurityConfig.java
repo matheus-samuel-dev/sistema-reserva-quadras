@@ -52,7 +52,7 @@ public class SecurityConfig {
                             objectMapper.writeValue(response.getOutputStream(), ApiError.of(
                                     401,
                                     "Não autenticado",
-                                    List.of("Forneca um token valido para acessar este recurso.")
+                                    List.of("Forneça um token válido para acessar este recurso.")
                             ));
                         })
                         .accessDeniedHandler((request, response, exception) -> {

@@ -200,6 +200,7 @@ class PlaySpaceBusinessRulesTest {
         assertThat(payments.findByReservationId(pendingReservation.getId()))
                 .extracting(Payment::getStatus)
                 .containsExactly(PaymentStatus.CANCELADO);
+        assertThat(payments.findByReservationId(pendingReservation.getId()).get(0).getRefundedAt()).isNull();
 
         var approvedReservation = reservationService.create(
                 new ReservationRequest(null, court.getId(), LocalDate.now().plusDays(71), LocalTime.of(10, 0), LocalTime.of(11, 0), 2, PaymentMethod.PIX, null),
@@ -212,5 +213,6 @@ class PlaySpaceBusinessRulesTest {
         assertThat(payments.findByReservationId(approvedReservation.getId()))
                 .extracting(Payment::getStatus)
                 .containsExactly(PaymentStatus.CANCELADO);
+        assertThat(payments.findByReservationId(approvedReservation.getId()).get(0).getRefundedAt()).isNotNull();
     }
 }

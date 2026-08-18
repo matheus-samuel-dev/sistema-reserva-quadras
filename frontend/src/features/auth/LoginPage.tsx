@@ -11,6 +11,14 @@ const demoAccounts = {
   CLIENTE: { email: 'cliente@playspace.com', password: 'Cliente@123', label: 'cliente' }
 } as const;
 
+export function getPostLoginDestination(role: 'ADMIN' | 'CLIENTE', previousPath?: string) {
+  const fallback = role === 'ADMIN' ? '/admin' : '/app';
+  if (!previousPath) return fallback;
+
+  const belongsToRole = previousPath === fallback || previousPath.startsWith(`${fallback}/`);
+  return belongsToRole ? previousPath : fallback;
+}
+
 export function LoginPage() {
   const { login, sessionExpired, dismissSessionExpired } = useAuth();
   const navigate = useNavigate();
@@ -36,9 +44,8 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       const user = await login(email, password);
-      const fallback = user.role === 'ADMIN' ? '/admin' : '/app';
       const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
-      navigate(from ?? fallback, { replace: true });
+      navigate(getPostLoginDestination(user.role, from), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível entrar. Tente novamente.');
     } finally {
@@ -65,7 +72,7 @@ export function LoginPage() {
           <div className="my-auto py-10">
             <p className="text-sm font-black uppercase text-neon">Operação conectada</p>
             <h1 className="mt-3 text-4xl font-black leading-tight">Sua arena inteira em uma única experiência.</h1>
-            <p className="mt-4 leading-7 text-muted">Autenticação por perfil, rotas protegidas e sincronização com a API. Se o backend estiver indisponível, o modo demo local é claramente sinalizado.</p>
+            <p className="mt-4 leading-7 text-muted">Autenticação por perfil, rotas protegidas e sincronização integral com a API. Falhas de conexão são informadas antes de abrir qualquer sessão.</p>
           </div>
           <div className="grid gap-3 text-sm">
             {(Object.keys(demoAccounts) as Array<keyof typeof demoAccounts>).map((role) => {

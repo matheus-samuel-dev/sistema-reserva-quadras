@@ -7,11 +7,12 @@ import java.util.List;
 import java.util.Optional;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface ReservationRepository extends JpaRepository<Reservation, Long> {
+public interface ReservationRepository extends JpaRepository<Reservation, Long>, JpaSpecificationExecutor<Reservation> {
     Optional<Reservation> findByCode(String code);
 
     List<Reservation> findByClientIdOrderByDateDescStartTimeDesc(Long clientId);
@@ -42,6 +43,20 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
             select case when count(r) > 0 then true else false end
             from Reservation r
             where r.court.id = :courtId
+              and r.status in :statuses
+              and (r.date > :today or (r.date = :today and r.endTime > :now))
+            """)
+    boolean existsFutureOccupyingForCourt(
+            @Param("courtId") Long courtId,
+            @Param("statuses") Collection<ReservationStatus> statuses,
+            @Param("today") LocalDate today,
+            @Param("now") LocalTime now
+    );
+
+    @Query("""
+            select case when count(r) > 0 then true else false end
+            from Reservation r
+            where r.court.id = :courtId
               and r.date = :date
               and r.status in :statuses
               and r.startTime < :endTime
@@ -60,21 +75,6 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Reservation r where r.id = :id")
     Optional<Reservation> findByIdForUpdate(@Param("id") Long id);
-
-    @Query("""
-            select r from Reservation r
-            where (:status is null or r.status = :status)
-              and (:date is null or r.date = :date)
-              and (:courtId is null or r.court.id = :courtId)
-              and (:modality is null or r.modality = :modality)
-              and (
-                :search is null or lower(r.code) like lower(concat('%', :search, '%'))
-                or lower(r.client.name) like lower(concat('%', :search, '%'))
-                or lower(r.court.name) like lower(concat('%', :search, '%'))
-              )
-            order by r.date desc, r.startTime desc
-            """)
-    List<Reservation> search(String search, ReservationStatus status, LocalDate date, Long courtId, String modality);
 
     @Query("select coalesce(sum(r.totalValue), 0) from Reservation r where r.status in :statuses and r.date between :start and :end")
     java.math.BigDecimal sumRevenue(LocalDate start, LocalDate end, Collection<ReservationStatus> statuses);

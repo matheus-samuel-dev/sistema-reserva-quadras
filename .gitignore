@@ -10,3 +10,4 @@ target/
 frontend/.env
 backend/.env
 docker-data/
+.codex-backups/

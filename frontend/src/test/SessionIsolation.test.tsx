@@ -17,11 +17,23 @@ import { initialState } from '../lib/demoData';
 const admin = initialState.users.find((user) => user.role === 'ADMIN')!;
 
 const coreData = (courtName: string) => ({
+  modalityCatalog: initialState.modalityCatalog,
   courts: [{ ...initialState.courts[0], id: `court-${courtName}`, name: courtName }],
   reservations: [],
   payments: [],
   notifications: [],
-  users: [admin]
+  users: [admin],
+  posts: [],
+  partnerAds: [],
+  sportsProfiles: [],
+  partnerInterests: [],
+  championships: [],
+  championshipEnrollments: [],
+  achievements: [],
+  reviews: [],
+  ranking: [],
+  settings: initialState.settings,
+  activities: []
 });
 
 const deferred = <T,>() => {
@@ -33,21 +45,23 @@ const deferred = <T,>() => {
 };
 
 function DataProbe() {
-  const { state, hydrateFromApi, resetSessionData } = useAppData();
+  const { state, dataSource, connectionError, hydrateFromApi, resetSessionData } = useAppData();
   return (
     <>
       <span data-testid="court-name">{state.courts[0]?.name}</span>
       <span data-testid="sensitive-user">{state.users.some((user) => user.email === 'secret@example.com') ? 'vazou' : 'isolado'}</span>
-      <button onClick={() => void hydrateFromApi('token-a', admin)}>Hidratar A</button>
-      <button onClick={() => void hydrateFromApi('token-b', admin)}>Hidratar B</button>
+      <span data-testid="data-source">{dataSource}</span>
+      {connectionError && <span role="alert">{connectionError}</span>}
+      <button onClick={() => void hydrateFromApi('token-a', admin).catch(() => undefined)}>Hidratar A</button>
+      <button onClick={() => void hydrateFromApi('token-b', admin).catch(() => undefined)}>Hidratar B</button>
       <button onClick={resetSessionData}>Limpar sessão</button>
     </>
   );
 }
 
 function AuthProbe() {
-  const { user } = useAuth();
-  return <span data-testid="auth-state">{user?.email ?? 'sem-sessão'}</span>;
+  const { user, login } = useAuth();
+  return <><span data-testid="auth-state">{user?.email ?? 'sem-sessão'}</span><button onClick={() => void login('admin@playspace.com', 'Admin@123')}>Entrar demo</button></>;
 }
 
 beforeEach(() => {
@@ -89,15 +103,32 @@ describe('isolamento de sessão', () => {
     });
   });
 
-  it('ignora expiração de token antigo e encerra somente a sessão correspondente', async () => {
+  it('não mantém uma sessão híbrida quando a hidratação conectada falha', async () => {
+    apiMocks.fetchCoreData.mockRejectedValueOnce(new Error('Módulo de relatórios indisponível.'));
+    render(<AppDataProvider><DataProbe /></AppDataProvider>);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hidratar A' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Módulo de relatórios indisponível.');
+    expect(screen.getByTestId('data-source')).toHaveTextContent('demo');
+    expect(screen.getByTestId('court-name')).not.toHaveTextContent('Sessão');
+  });
+
+  it('recusa sessão API no modo local explícito e expira somente o token demo correspondente', async () => {
     localStorage.setItem('playspace-session-v2', JSON.stringify({ user: admin, token: 'token-b', source: 'api' }));
     render(<AppDataProvider><AuthProvider><AuthProbe /></AuthProvider></AppDataProvider>);
 
-    expect(screen.getByTestId('auth-state')).toHaveTextContent(admin.email);
+    expect(screen.getByTestId('auth-state')).toHaveTextContent('sem-sessão');
+    expect(localStorage.getItem('playspace-session-v2')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar demo' }));
+    await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent(admin.email));
+    const currentToken = JSON.parse(localStorage.getItem('playspace-session-v2') ?? '{}').token as string;
+
     act(() => window.dispatchEvent(new CustomEvent('playspace:session-expired', { detail: { token: 'token-a' } })));
     expect(screen.getByTestId('auth-state')).toHaveTextContent(admin.email);
 
-    act(() => window.dispatchEvent(new CustomEvent('playspace:session-expired', { detail: { token: 'token-b' } })));
+    act(() => window.dispatchEvent(new CustomEvent('playspace:session-expired', { detail: { token: currentToken } })));
     await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('sem-sessão'));
   });
 });

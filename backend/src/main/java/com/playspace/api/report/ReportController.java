@@ -1,54 +1,52 @@
 package com.playspace.api.report;
 
-import com.playspace.api.reservation.ReservationRepository;
-import com.playspace.api.reservation.ReservationStatus;
-import com.playspace.api.modality.SportModalityService;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.List;
-import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/reports")
 @PreAuthorize("hasRole('ADMIN')")
 public class ReportController {
-    private final ReservationRepository reservations;
-    private final SportModalityService modalities;
+    private final AnalyticsService analytics;
 
-    public ReportController(ReservationRepository reservations, SportModalityService modalities) {
-        this.reservations = reservations;
-        this.modalities = modalities;
+    public ReportController(AnalyticsService analytics) {
+        this.analytics = analytics;
     }
 
     @GetMapping
-    Map<String, Object> summary() {
-        var today = LocalDate.now();
-        return Map.of(
-                "receitaPorMes", List.of(4200, 5100, 6900, 7450, 8120, 9300),
-                "ocupacaoPorQuadra", Map.of("Aurora", 82, "Pulse", 64, "Summit", 58, "Arena 4", 49),
-                "reservasPorModalidade", reservationsByModality(),
-                "horariosPico", List.of("18:00", "19:00", "20:00"),
-                "cancelamentos", reservations.countByStatus(ReservationStatus.CANCELADA),
-                "clientesMaisAtivos", List.of("Marina Costa", "Lucas Alves", "Carlos Nunes"),
-                "periodo", today.withDayOfMonth(1) + " a " + today
-        );
+    Map<String, Object> summary(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end
+    ) {
+        return analytics.report(start, end);
     }
 
     @GetMapping("/export/pdf")
-    ResponseEntity<byte[]> exportPdf() {
+    ResponseEntity<byte[]> exportPdf(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end
+    ) {
+        var report = analytics.report(start, end);
         var lines = new ArrayList<String>();
-        lines.add("PlaySpace - Reservas por modalidade");
-        reservationsByModality().forEach((name, count) -> lines.add(name + ": " + count + " reserva(s)"));
-        lines.add("Cancelamentos: " + reservations.countByStatus(ReservationStatus.CANCELADA));
+        lines.add("PlaySpace - Relatório operacional");
+        lines.add("Período: " + report.get("periodo"));
+        lines.add("Receita aprovada: R$ " + report.get("receitaTotal"));
+        lines.add("Reservas: " + report.get("reservasTotal"));
+        lines.add("Ocupação geral: " + report.get("ocupacaoGeral") + "%");
+        lines.add("Cancelamentos: " + report.get("cancelamentos"));
+        lines.add("Reservas por modalidade");
+        reservationCounts(report).forEach((name, count) -> lines.add(name + ": " + count + " reserva(s)"));
 
         var streamBuilder = new StringBuilder("BT\n/F1 18 Tf\n72 740 Td\n");
         for (int index = 0; index < lines.size(); index++) {
@@ -77,26 +75,44 @@ public class ReportController {
                 .body(content.getBytes(StandardCharsets.ISO_8859_1));
     }
 
-    @GetMapping("/export/excel")
-    ResponseEntity<byte[]> exportExcel() {
-        var csv = new StringBuilder("Modalidade;Reservas\n");
-        reservationsByModality().forEach((name, count) -> csv.append(name).append(';').append(count).append('\n'));
-        csv.append("Cancelamentos;").append(reservations.countByStatus(ReservationStatus.CANCELADA)).append('\n');
+    @GetMapping("/export/csv")
+    ResponseEntity<byte[]> exportCsv(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end
+    ) {
+        var report = analytics.report(start, end);
+        var csv = new StringBuilder("Indicador;Valor\n")
+                .append("Período;").append(csvValue(report.get("periodo"))).append('\n')
+                .append("Receita aprovada;").append(report.get("receitaTotal")).append('\n')
+                .append("Reservas;").append(report.get("reservasTotal")).append('\n')
+                .append("Ocupação geral;").append(report.get("ocupacaoGeral")).append("%\n")
+                .append("Cancelamentos;").append(report.get("cancelamentos")).append("\n\n")
+                .append("Modalidade;Reservas\n");
+        reservationCounts(report).forEach((name, count) ->
+                csv.append(csvValue(name)).append(';').append(count).append('\n'));
+        var content = ("\uFEFF" + csv).getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=playspace-relatorio.csv")
-                .contentType(MediaType.parseMediaType("text/csv"))
-                .body(csv.toString().getBytes(StandardCharsets.UTF_8));
+                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .body(content);
     }
 
-    private Map<String, Long> reservationsByModality() {
-        var result = new LinkedHashMap<String, Long>();
-        reservations.countReservationsByModality().forEach(row ->
-                result.put(modalities.displayName(String.valueOf(row[0])), ((Number) row[1]).longValue()));
-        return result;
+    @SuppressWarnings("unchecked")
+    private Map<String, Long> reservationCounts(Map<String, Object> report) {
+        return (Map<String, Long>) report.get("reservasPorModalidade");
     }
 
     private String escapePdfText(String value) {
         var encodable = new String(value.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.ISO_8859_1);
         return encodable.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)");
+    }
+
+    String csvValue(Object value) {
+        var normalized = String.valueOf(value).replace("\"", "\"\"");
+        var candidate = normalized.stripLeading();
+        if (!candidate.isEmpty() && "=+-@".indexOf(candidate.charAt(0)) >= 0) {
+            normalized = "'" + normalized;
+        }
+        return '"' + normalized + '"';
     }
 }

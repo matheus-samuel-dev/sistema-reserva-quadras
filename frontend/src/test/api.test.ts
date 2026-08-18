@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   askAiWithApi,
-  enrollInChampionshipWithApi,
   fetchAvailabilityRangeWithApi,
   fetchCoreData,
   likePostWithApi,
+  markAllNotificationsWithApi,
   mapApiReservation,
-  setApiModalityCatalog
+  setApiModalityCatalog,
+  updateReservationWithApi
 } from '../lib/api';
 
 const jsonResponse = (payload: unknown) => ({
@@ -83,6 +84,11 @@ describe('integracao da disponibilidade da agenda', () => {
       }
 
       if (url.endsWith('/payments/my') || url.endsWith('/notifications')) return jsonResponse([]);
+      if (url.endsWith('/settings/public')) return jsonResponse({ company: 'PlaySpace Club', openingTime: '08:00', closingTime: '22:00', operatingDays: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'], minimumReservationMinutes: 60, maximumAdvanceDays: 90, slotMinutes: 60, acceptPix: true, acceptCard: true });
+      if (url.endsWith('/community/posts?size=50') || url.endsWith('/championships?size=50') || url.includes('/partner-interests?') || url.endsWith('/championships/enrollments/my?size=100') || url.endsWith('/partners?size=50')) return jsonResponse({ content: [] });
+      if (url.endsWith('/partners/profiles/me')) return jsonResponse({});
+      if (url.endsWith('/profile/preferences')) return jsonResponse({});
+      if (url.endsWith('/community/partners') || url.endsWith('/community/achievements/my') || url.endsWith('/community/reviews') || url.endsWith('/community/ranking')) return jsonResponse([]);
       throw new Error(`Rota inesperada no teste: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -153,13 +159,13 @@ describe('integracao dos modulos API-first', () => {
   });
 
   it('mapeia comunidade, conquistas, avaliacoes, ranking e configuracoes do backend', async () => {
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/modalities?includeInactive=true')) return jsonResponse(legacyModalities);
       if (url.endsWith('/courts') || url.endsWith('/reservations') || url.endsWith('/payments') || url.endsWith('/notifications') || url.endsWith('/users')) {
         return jsonResponse([]);
       }
-      if (url.endsWith('/community/feed')) return jsonResponse([{
+      if (url.endsWith('/community/posts?size=50')) return jsonResponse({ content: [{
         id: 1,
         authorId: 9,
         authorName: 'Ana',
@@ -169,7 +175,7 @@ describe('integracao dos modulos API-first', () => {
         likes: 7,
         comments: 2,
         createdAt: '2026-07-12T10:00:00Z'
-      }]);
+      }] });
       if (url.endsWith('/community/partners')) return jsonResponse([{
         id: 2,
         playerId: 9,
@@ -182,7 +188,7 @@ describe('integracao dos modulos API-first', () => {
         notes: 'Treino competitivo',
         createdAt: '2026-07-12T10:00:00Z'
       }]);
-      if (url.endsWith('/community/championships')) return jsonResponse([{
+      if (url.endsWith('/championships?size=50')) return jsonResponse({ content: [{
         id: 3,
         name: 'Open',
         modality: 'TENIS',
@@ -193,7 +199,7 @@ describe('integracao dos modulos API-first', () => {
         regulation: 'Mata-mata',
         bracket: ['Quartas', 'Final'],
         createdAt: '2026-07-12T10:00:00Z'
-      }]);
+      }] });
       if (url.endsWith('/community/achievements/my')) return jsonResponse([{
         id: 4,
         icon: 'Medal',
@@ -224,6 +230,7 @@ describe('integracao dos modulos API-first', () => {
         hours: 18.5,
         attendanceRate: 96
       }]);
+      if (url.endsWith('/profile/preferences')) return jsonResponse({});
       if (url.endsWith('/settings')) return jsonResponse({
         company: 'PlaySpace Club',
         hours: '08:00 - 22:00',
@@ -260,7 +267,7 @@ describe('integracao dos modulos API-first', () => {
     }]);
   });
 
-  it('usa as respostas do servidor para curtir, inscrever e consultar o assistente', async () => {
+  it('usa as respostas do servidor para curtir e consultar o assistente', async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/community/feed/11/like')) return jsonResponse({
@@ -273,19 +280,65 @@ describe('integracao dos modulos API-first', () => {
         comments: 3,
         createdAt: '2026-07-12T10:00:00Z'
       });
-      if (url.endsWith('/community/championships/3/enroll')) return jsonResponse({ message: 'Ana inscrita no Open (demo).' });
       if (url.endsWith('/ai/ask')) return jsonResponse({ assistant: 'PlaySpace AI', answer: 'Seu melhor horário é 19:00.' });
       throw new Error(`Rota inesperada no teste: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(likePostWithApi('11', 'token-cliente')).resolves.toMatchObject({ id: '11', likes: 21 });
-    await expect(enrollInChampionshipWithApi('3', 'token-cliente')).resolves.toBe('Ana inscrita no Open (demo).');
     await expect(askAiWithApi('Qual meu melhor horário?', 'token-cliente')).resolves.toBe('Seu melhor horário é 19:00.');
 
     const requests = fetchMock.mock.calls.map(([input, init]) => ({ url: String(input), init: init ?? {} }));
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(2);
     expect(requests.every(({ init }) => init.headers && (init.headers as Record<string, string>).Authorization === 'Bearer token-cliente')).toBe(true);
-    expect(requests[2].init.body).toBe(JSON.stringify({ question: 'Qual meu melhor horario?' }));
+    expect(requests[1].init.body).toBe(JSON.stringify({ question: 'Qual meu melhor horario?' }));
+  });
+
+  it('falha a hidratação inteira quando um módulo conectado não responde', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/community/reviews')) throw new Error('módulo indisponível');
+      if (url.endsWith('/community/posts?size=50') || url.endsWith('/championships?size=50')) return jsonResponse({ content: [] });
+      if (url.endsWith('/profile/preferences')) return jsonResponse({});
+      return jsonResponse([]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchCoreData('token-admin', 'ADMIN')).rejects.toThrow('Não foi possível conectar à API do PlaySpace.');
+  });
+
+  it('edita uma reserva via PUT e marca todas as notificações com uma única requisição', async () => {
+    const updatedReservation = {
+      id: 41,
+      code: 'RES-0041',
+      client: { id: 7, name: 'Cliente atual', email: 'cliente@teste.com', role: 'CLIENTE', active: true },
+      court: { id: 10, name: 'Quadra Central', modality: 'TENIS' },
+      modality: 'TENIS',
+      date: '2026-09-20',
+      startTime: '19:00:00',
+      endTime: '20:30:00',
+      status: 'PENDENTE',
+      players: 2,
+      paymentMethod: 'PIX',
+      totalValue: 150,
+      notes: 'Treino técnico'
+    };
+    const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/reservations/41')) return jsonResponse(updatedReservation);
+      if (url.endsWith('/notifications/read-all')) return jsonResponse({ updatedCount: 3 });
+      throw new Error(`Rota inesperada no teste: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const saved = await updateReservationWithApi('41', {
+      clientId: '7', courtId: '10', date: '2026-09-20', startTime: '19:00', endTime: '20:30', players: 2, paymentMethod: 'PIX', notes: 'Treino técnico'
+    }, 'token-admin');
+    await markAllNotificationsWithApi('token-admin');
+
+    expect(saved).toMatchObject({ id: '41', startTime: '19:00', endTime: '20:30', status: 'Pendente' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ clientId: 7, courtId: 10, date: '2026-09-20', startTime: '19:00', endTime: '20:30', players: 2, paymentMethod: 'PIX', notes: 'Treino técnico' }) });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT' });
   });
 });

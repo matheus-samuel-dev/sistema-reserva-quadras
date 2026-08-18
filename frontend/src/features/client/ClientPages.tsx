@@ -4,6 +4,7 @@ import {
   CalendarDays,
   CheckCircle2,
   CreditCard,
+  Edit3,
   Flame,
   Gem,
   Heart,
@@ -41,6 +42,12 @@ import { fetchRankingWithApi, tokenFromStorage } from '../../lib/api';
 import type { Modality, PartnerAd, Payment, PaymentStatus, RankingEntry, Reservation, ReservationFormInput, Review } from '../../lib/types';
 
 const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const localDateIso = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const reservationHours = (reservation: Pick<Reservation, 'startTime' | 'endTime'>) => {
+  const [startHour, startMinute] = reservation.startTime.split(':').map(Number);
+  const [endHour, endMinute] = reservation.endTime.split(':').map(Number);
+  return Math.max(0, ((endHour * 60 + endMinute) - (startHour * 60 + startMinute)) / 60);
+};
 const chartColors = ['var(--primary)', 'var(--info)', '#8B5CF6', 'var(--warning)', 'var(--danger)'];
 const chartTooltip = { background: 'var(--tooltip-bg)', color: 'var(--tooltip-text)', border: '1px solid var(--border-strong)', borderRadius: 10, boxShadow: 'var(--shadow-panel)' };
 const iconMap = { Medal, Volleyball, Flame, Zap, Gem, Moon, Trophy, Award };
@@ -62,6 +69,7 @@ function ReservationCard({
   reservation,
   onDetails,
   onCancel,
+  onEdit,
   onPay,
   onReview,
   reviewed
@@ -69,6 +77,7 @@ function ReservationCard({
   reservation: Reservation;
   onDetails?: () => void;
   onCancel?: () => void;
+  onEdit?: () => void;
   onPay?: () => void;
   onReview?: () => void;
   reviewed?: boolean;
@@ -95,6 +104,7 @@ function ReservationCard({
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {onDetails && <button className="ghost-button rounded-lg px-3 py-2 text-sm font-semibold" onClick={onDetails}>Detalhes</button>}
+        {onEdit && reservation.status === 'Pendente' && new Date(`${reservation.date}T${reservation.startTime}:00`).getTime() > Date.now() && <button className="ghost-button inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold" onClick={onEdit}><Edit3 className="h-4 w-4" />Editar</button>}
         {onPay && reservation.status === 'Pendente' && <button className="neon-button rounded-lg px-3 py-2 text-sm font-bold" onClick={onPay}>Pagar</button>}
         {onCancel && !['Cancelada', 'Concluída'].includes(reservation.status) && <button className="ghost-button rounded-lg px-3 py-2 text-sm font-semibold" onClick={onCancel}>Cancelar</button>}
         {onReview && reservation.status === 'Concluída' && !reviewed && <button className="neon-button inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold" onClick={onReview}><Star className="h-4 w-4" />Avaliar</button>}
@@ -148,8 +158,15 @@ export function ClientHomePage() {
   const navigate = useNavigate();
   const myReservations = state.reservations.filter((reservation) => reservation.clientId === user?.id);
   const now = new Date();
-  const nowKey = `${now.toISOString().slice(0, 10)} ${now.toTimeString().slice(0, 5)}`;
+  const nowKey = `${localDateIso(now)} ${now.toTimeString().slice(0, 5)}`;
   const upcoming = myReservations.filter((reservation) => `${reservation.date} ${reservation.endTime}` > nowKey && reservation.status !== 'Cancelada').sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+  const completedReservations = myReservations.filter((reservation) => reservation.status === 'Concluída');
+  const pastOutcomes = myReservations.filter((reservation) => `${reservation.date} ${reservation.endTime}` <= nowKey && ['Concluída', 'Cancelada'].includes(reservation.status));
+  const attendedOutcomes = pastOutcomes.filter((reservation) => reservation.status === 'Concluída').length;
+  const attendanceRate = pastOutcomes.length > 0 ? Math.round((attendedOutcomes / pastOutcomes.length) * 100) : 0;
+  const completedHours = completedReservations.reduce((sum, reservation) => sum + reservationHours(reservation), 0);
+  const favoriteModality = [...myReservations.filter((reservation) => reservation.status !== 'Cancelada').reduce((counts, reservation) => counts.set(reservation.modality, (counts.get(reservation.modality) ?? 0) + 1), new Map<Modality, number>())]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR'))[0]?.[0] ?? user?.profile.favoriteModality ?? '-';
   const achievements = state.achievements[user?.id ?? ''] ?? [];
 
   return (
@@ -164,20 +181,20 @@ export function ClientHomePage() {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="app-card p-4">
-              <p className="text-sm text-muted">Sequência atual</p>
-              <strong className="text-3xl text-neon">6 jogos</strong>
+              <p className="text-sm text-muted">Jogos concluídos</p>
+              <strong className="text-3xl text-neon">{completedReservations.length}</strong>
             </div>
             <div className="app-card p-4">
               <p className="text-sm text-muted">Comparecimento</p>
-              <strong className="text-3xl text-neon">{user?.profile.attendanceRate}%</strong>
+              <strong className="text-3xl text-neon">{attendanceRate}%</strong>
             </div>
           </div>
         </div>
       </section>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard title="Minhas reservas" value={myReservations.length} icon={CalendarDays} tone="neon" />
-        <StatCard title="Horas em quadra" value={user?.profile.hoursOnCourt ?? 0} icon={BarChart3} tone="cyan" />
-        <StatCard title="Modalidade favorita" value={user?.profile.favoriteModality ?? '-'} icon={Volleyball} tone="amber" />
+        <StatCard title="Horas concluídas" value={Number(completedHours.toFixed(1))} icon={BarChart3} tone="cyan" />
+        <StatCard title="Modalidade mais reservada" value={favoriteModality} icon={Volleyball} tone="amber" />
         <StatCard title="Conquistas" value={achievements.filter((item) => item.percent >= 100).length} icon={Trophy} tone="neon" />
       </div>
       <div className="mt-4 grid gap-4 xl:grid-cols-[1fr_.9fr]">
@@ -221,14 +238,16 @@ export function ClientReservationsPage() {
   const [tab, setTab] = useState<'Próximas' | 'Histórico'>('Próximas');
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [paying, setPaying] = useState<Reservation | null>(null);
+  const [editing, setEditing] = useState<Reservation | null>(null);
   const [canceling, setCanceling] = useState<Reservation | null>(null);
   const [reviewing, setReviewing] = useState<Reservation | null>(null);
   const [toast, setToast] = useState('');
   const [toastTone, setToastTone] = useState<'success' | 'danger'>('success');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateIso();
   const list = state.reservations
     .filter((reservation) => reservation.clientId === user?.id)
-    .filter((reservation) => tab === 'Próximas' ? reservation.date >= today && reservation.status !== 'Cancelada' : reservation.date < today || ['Cancelada', 'Concluída'].includes(reservation.status));
+    .filter((reservation) => tab === 'Próximas' ? `${reservation.date} ${reservation.endTime}` >= `${today} ${new Date().toTimeString().slice(0, 5)}` && reservation.status !== 'Cancelada' : `${reservation.date} ${reservation.endTime}` < `${today} ${new Date().toTimeString().slice(0, 5)}` || ['Cancelada', 'Concluída'].includes(reservation.status))
+    .sort((a, b) => tab === 'Próximas' ? `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`) : `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
   const reviewedReservationIds = useMemo(() => new Set(state.reviews.map((item) => item.reservationId).filter(Boolean)), [state.reviews]);
 
   useEffect(() => {
@@ -267,6 +286,7 @@ export function ClientReservationsPage() {
             key={reservation.id}
             reservation={reservation}
             onDetails={() => setSelected(reservation)}
+            onEdit={() => setEditing(reservation)}
             onPay={() => setPaying(reservation)}
             onCancel={() => setCanceling(reservation)}
             onReview={() => setReviewing(reservation)}
@@ -277,6 +297,7 @@ export function ClientReservationsPage() {
       {list.length === 0 && <EmptyState title="Nenhuma reserva nesta aba" description="As reservas aparecerão aqui automaticamente quando você criar ou concluir jogos." actionLabel="Nova reserva" onAction={() => navigate('/app/nova-reserva')} />}
       <Modal title="Detalhes da reserva" open={Boolean(selected)} onClose={() => setSelected(null)} maxWidth="max-w-2xl">{selected && <ClientReservationDetails reservation={selected} payment={state.payments.find((item) => item.reservationId === selected.id)} />}</Modal>
       <Modal title="Pagamento demo" open={Boolean(paying)} onClose={() => setPaying(null)}>{paying && <PaymentFlow reservation={paying} onPaid={() => { setPaying(null); setToastTone('success'); setToast('Pagamento aprovado. Reserva confirmada.'); }} />}</Modal>
+      <Modal title="Editar reserva" open={Boolean(editing)} onClose={() => setEditing(null)}>{user && editing && <ReservationForm actor={user} reservation={editing} onCreated={() => { setEditing(null); setToastTone('success'); setToast('Reserva atualizada com sucesso.'); }} />}</Modal>
       <ReviewModal key={reviewing?.id ?? 'review-closed'} reservation={reviewing} onClose={() => setReviewing(null)} onSubmit={async (ratings, comment) => { if (!reviewing || !user) return; await submitReview(reviewing.id, ratings, comment, user); setReviewing(null); setToastTone('success'); setToast('Avaliação publicada com sucesso.'); }} />
       <ConfirmDialog open={Boolean(canceling)} title="Cancelar reserva" description={`Confirme o cancelamento da reserva ${canceling?.code ?? ''}.`} confirmLabel="Cancelar reserva" onClose={() => setCanceling(null)} onConfirm={confirmCancel} />
       <Toast message={toast} tone={toastTone} onClose={() => setToast('')} />
@@ -372,6 +393,7 @@ export function ClientAgendaPage() {
   const filterModalities = state.modalityCatalog.map((item) => item.name);
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Reservation | null>(null);
   const [reservationDraft, setReservationDraft] = useState<Partial<ReservationFormInput>>({});
   const [courtFilter, setCourtFilter] = useState('Todas');
   const [modalityFilter, setModalityFilter] = useState<Modality | 'Todas'>('Todas');
@@ -382,8 +404,9 @@ export function ClientAgendaPage() {
     <>
       <ClientHeader title="Agenda" subtitle="Veja horários, filtre quadras e encontre janelas livres sem expor dados de outros jogadores." action={<div className="grid w-full gap-3 sm:w-auto sm:grid-cols-2"><label className="grid gap-1.5 text-xs font-bold text-muted">Quadra<select className="form-control min-w-44 py-2 text-sm" value={courtFilter} onChange={(event) => setCourtFilter(event.target.value)}><option value="Todas">Todas as quadras</option>{state.courts.map((court) => <option key={court.id} value={court.id}>{court.name}</option>)}</select></label><label className="grid gap-1.5 text-xs font-bold text-muted">Modalidade<select className="form-control min-w-44 py-2 text-sm" value={modalityFilter} onChange={(event) => setModalityFilter(event.target.value as Modality | 'Todas')}><option value="Todas">Todas as modalidades</option>{filterModalities.map((item) => <option key={item}>{item}</option>)}</select></label></div>} />
       <WeeklyCalendar reservations={agendaReservations} courtFilter={courtFilter} modalityFilter={modalityFilter} onReservationClick={(reservation) => reservation.clientId === user?.id ? setSelected(reservation) : setToast('Este horário já está ocupado. Os dados do outro jogador permanecem privados.')} onNewReservation={(initialValues) => { setReservationDraft(initialValues ?? {}); setCreating(true); }} onVisibleRangeChange={dataSource === 'api' ? ensureAvailabilityRange : undefined} />
-      <Modal title="Reserva selecionada" open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <ReservationCard reservation={selected} />}</Modal>
+      <Modal title="Reserva selecionada" open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <ReservationCard reservation={selected} onEdit={() => { setEditing(selected); setSelected(null); }} />}</Modal>
       <Modal title="Nova reserva" open={creating} onClose={() => setCreating(false)}>{user && <ReservationForm actor={user} initialValues={reservationDraft} onCreated={() => { setCreating(false); setReservationDraft({}); }} />}</Modal>
+      <Modal title="Editar reserva" open={Boolean(editing)} onClose={() => setEditing(null)}>{user && editing && <ReservationForm actor={user} reservation={editing} onCreated={() => { setEditing(null); setToast('Reserva atualizada com sucesso.'); }} />}</Modal>
       <Toast message={toast} tone="info" onClose={() => setToast('')} />
     </>
   );
@@ -488,20 +511,21 @@ export function ClientStatsPage() {
   const monthly = Array.from({ length: 6 }, (_, reverseIndex) => {
     const date = new Date(); date.setDate(1); date.setMonth(date.getMonth() - (5 - reverseIndex));
     const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-    return { month: date.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''), reservas: myReservations.filter((item) => item.date.startsWith(key) && item.status !== 'Cancelada').length, gasto: state.payments.filter((payment) => myReservationIds.has(payment.reservationId) && payment.status === 'Aprovado' && (payment.paidAt ?? '').startsWith(key)).reduce((sum, payment) => sum + payment.amount, 0) };
+    return { month: date.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''), reservas: myReservations.filter((item) => item.date.startsWith(key) && item.status !== 'Cancelada').length, gasto: state.payments.filter((payment) => myReservationIds.has(payment.reservationId) && payment.status === 'Aprovado' && payment.paidAt && localDateIso(new Date(payment.paidAt)).startsWith(key)).reduce((sum, payment) => sum + payment.amount, 0) };
   });
   const modalityCounts = new Map<Modality, number>(activeModalities.map((name) => [name, 0] as [Modality, number]));
   myReservations.filter((item) => item.status !== 'Cancelada').forEach((item) => modalityCounts.set(item.modality, (modalityCounts.get(item.modality) ?? 0) + 1));
   const byModality = [...modalityCounts].map(([name, value]) => ({ name, value })).filter((item) => item.value > 0).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name, 'pt-BR'));
   const monthlySpend = monthly[monthly.length - 1]?.gasto ?? 0;
+  const completedReservations = myReservations.filter((item) => item.status === 'Concluída');
   return (
     <>
       <ClientHeader title="Estatísticas" subtitle="Evolução mensal, gasto, modalidades e frequência esportiva." />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard title="Total de reservas" value={myReservations.length} icon={CalendarDays} tone="neon" />
-        <StatCard title="Total de partidas" value={user?.profile.matchesPlayed ?? 0} icon={Volleyball} tone="cyan" />
+        <StatCard title="Partidas concluídas" value={completedReservations.length} icon={Volleyball} tone="cyan" />
         <StatCard title="Gasto mensal" value={currency(monthlySpend)} icon={CreditCard} tone="amber" />
-        <StatCard title="Sequência atual" value={`${Math.min(myReservations.filter((item) => item.status === 'Concluída').length, 6)} jogos`} icon={Flame} tone="neon" />
+        <StatCard title="Horas concluídas" value={Number(completedReservations.reduce((sum, reservation) => sum + reservationHours(reservation), 0).toFixed(1))} icon={Flame} tone="neon" />
       </div>
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
         <section className="glass-panel rounded-lg p-5">
@@ -524,14 +548,15 @@ export function ClientStatsPage() {
         <section className="glass-panel rounded-lg p-5">
           <h2 className="font-black">Utilização das modalidades</h2>
           <div className="mt-4 h-72">
-            <ResponsiveContainer width="100%" height="100%">
+            {byModality.length === 0 ? <EmptyState title="Sem modalidades utilizadas" description="As modalidades aparecerão após a primeira reserva." /> : <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie data={byModality} dataKey="value" innerRadius={60} outerRadius={90}>
                   {byModality.map((_, index) => <Cell key={index} fill={chartColors[index % chartColors.length]} />)}
                 </Pie>
-                <RechartsTooltip contentStyle={chartTooltip} />
+                <RechartsTooltip contentStyle={chartTooltip} formatter={(value) => [value, 'Reservas']} />
+                <Legend formatter={(_value, entry) => String((entry.payload as { name?: string })?.name ?? _value)} />
               </PieChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer>}
           </div>
         </section>
       </div>
@@ -577,8 +602,8 @@ export function ClientRankingPage() {
     if (period === 'Semanal') start.setDate(today.getDate() - 6);
     else if (period === 'Mensal') start.setDate(1);
     else start.setMonth(0, 1);
-    const startIso = start.toISOString().slice(0, 10);
-    const todayIso = today.toISOString().slice(0, 10);
+    const startIso = localDateIso(start);
+    const todayIso = localDateIso(today);
     return state.ranking.map((player) => {
       const reservations = state.reservations.filter((item) => item.clientId === player.id && item.date >= startIso && item.date <= todayIso && !['Cancelada', 'Pendente'].includes(item.status) && (modality === 'Todas' || item.modality === modality));
       const hours = reservations.reduce((sum, item) => { const [startHour, startMinute] = item.startTime.split(':').map(Number); const [endHour, endMinute] = item.endTime.split(':').map(Number); return sum + (endHour * 60 + endMinute - startHour * 60 - startMinute) / 60; }, 0);
@@ -661,48 +686,6 @@ export function ClientPartnersPage() {
           <button className="neon-button rounded-lg px-5 py-3 font-black">Adicionar simulação</button>
         </form>
       </Modal>
-      <Toast message={toast} onClose={() => setToast('')} />
-    </>
-  );
-}
-
-export function ClientChampionshipsPage() {
-  const { state, enrollInChampionship } = useAppData();
-  const [toast, setToast] = useState('');
-  const [enrolled, setEnrolled] = useState<Set<string>>(() => new Set());
-  const [enrolling, setEnrolling] = useState<string | null>(null);
-  const [error, setError] = useState('');
-
-  const handleEnroll = (championshipId: string) => {
-    setEnrolling(championshipId);
-    setError('');
-    void enrollInChampionship(championshipId)
-      .then((message) => {
-        setEnrolled((current) => new Set(current).add(championshipId));
-        setToast(message);
-      })
-      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Não foi possível confirmar a inscrição.'))
-      .finally(() => setEnrolling(null));
-  };
-
-  return (
-    <>
-      <ClientHeader title="Campeonatos" subtitle="Visualize, inscreva-se e acompanhe classificação e chaveamento." />
-      {error && <p className="mb-4 rounded-lg border border-danger/30 bg-danger/10 p-3 text-sm text-danger" role="alert">{error}</p>}
-      <div className="grid gap-4 md:grid-cols-2">
-        {state.championships.map((championship) => (
-          <article key={championship.id} className="glass-panel card-hover overflow-hidden rounded-lg">
-            {(() => { const court = state.courts.find((item) => item.modality === championship.modality); return court ? <CourtImage courtId={court.id} courtName={court.name} modality={court.modality} image={court.image} className="aspect-[16/7] border-b border-line" /> : null; })()}
-            <div className="p-5"><p className="text-sm font-bold text-neon">{championship.status}</p>
-            <h2 className="mt-2 text-2xl font-black">{championship.name}</h2>
-            <p className="mt-2 text-muted">{championship.modality} · {championship.categories}</p>
-            <p className="mt-4 text-sm">{championship.regulation}</p>
-            <div className="mt-4 flex flex-wrap gap-2">{championship.bracket.map((item) => <span key={item} className="rounded-full border border-line px-3 py-1 text-xs">{item}</span>)}</div>
-            <button className="neon-button mt-5 rounded-lg px-4 py-2 font-bold disabled:opacity-60" disabled={enrolled.has(championship.id) || enrolling === championship.id || !championship.status.toLowerCase().includes('inscri')} onClick={() => handleEnroll(championship.id)}>{enrolled.has(championship.id) ? 'Inscrição confirmada' : enrolling === championship.id ? 'Confirmando…' : championship.status.toLowerCase().includes('inscri') ? 'Inscrever-se' : 'Inscrições em breve'}</button>
-            </div>
-          </article>
-        ))}
-      </div>
       <Toast message={toast} onClose={() => setToast('')} />
     </>
   );

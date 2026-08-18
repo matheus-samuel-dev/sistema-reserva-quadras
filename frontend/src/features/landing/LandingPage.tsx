@@ -208,8 +208,8 @@ export function LandingPage() {
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              [String(featuredCourts.length), 'quadras configuradas'],
-              [String(modalityCount), 'modalidades disponíveis'],
+              [String(featuredCourts.length), 'quadras em destaque'],
+              [String(modalityCount), 'modalidades em destaque'],
               ['2', 'perfis de acesso'],
               ['3', 'formas de pagamento simuladas']
             ].map(([value, label]) => (
@@ -226,7 +226,7 @@ export function LandingPage() {
             <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
               <div className="max-w-3xl">
                 <p className="text-sm font-black uppercase text-neon">Escolha seu próximo jogo</p>
-                <h2 id="courts-title" className="mt-2 text-3xl font-black sm:text-4xl">Seis espaços, seis experiências esportivas</h2>
+                <h2 id="courts-title" className="mt-2 text-3xl font-black sm:text-4xl">Espaços em destaque para diferentes experiências esportivas</h2>
                 <p className="mt-3 text-muted">Imagens locais otimizadas, preços transparentes e disponibilidade claramente sinalizada.</p>
               </div>
               <Link className="ghost-button inline-flex items-center gap-2 rounded-lg px-4 py-2 font-bold" to="/login">

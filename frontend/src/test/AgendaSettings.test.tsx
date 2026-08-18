@@ -58,7 +58,7 @@ describe('agenda orientada pelas configurações operacionais', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Selecionar horário livre 10:00 em 2026-07-13' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reservar' }));
 
-    expect(onNewReservation).toHaveBeenCalledWith({ date: '2026-07-13', startTime: '10:00', endTime: '10:45' });
+    expect(onNewReservation).toHaveBeenCalledWith({ date: '2026-07-13', startTime: '10:00', endTime: '11:00' });
   });
 
   it('oferece visão mensal, seleção móvel do dia e detalhes acionáveis', () => {
@@ -79,6 +79,27 @@ describe('agenda orientada pelas configurações operacionais', () => {
     expect(onReservationClick).toHaveBeenCalledWith(reservation);
   });
 
+  it('marca todos os intervalos cobertos e não oferece o slot intermediário como livre', () => {
+    const onReservationClick = vi.fn();
+    const reservation: Reservation = {
+      ...initialState.reservations[0],
+      id: 'reservation-two-slots',
+      code: 'PS-DURACAO',
+      status: 'Confirmada',
+      date: '2026-07-13',
+      startTime: '10:00',
+      endTime: '11:00'
+    };
+
+    render(<WeeklyCalendar reservations={[reservation]} onReservationClick={onReservationClick} onNewReservation={vi.fn()} />);
+
+    expect(screen.queryByRole('button', { name: 'Selecionar horário livre 10:30 em 2026-07-13' })).not.toBeInTheDocument();
+    const continuation = screen.getByRole('button', { name: 'Continuação da reserva PS-DURACAO, ocupada de 10:00 a 11:00' });
+    expect(continuation).toHaveTextContent('Ocupado até 11:00');
+    fireEvent.click(continuation);
+    expect(onReservationClick).toHaveBeenCalledWith(reservation);
+  });
+
   it('aplica dias, antecedência, duração e grade no formulário', () => {
     const actor = initialState.users.find((user) => user.role === 'CLIENTE')!;
     render(<ReservationForm actor={actor} initialValues={{ date: '2026-07-13' }} onCreated={vi.fn()} />);
@@ -91,7 +112,7 @@ describe('agenda orientada pelas configurações operacionais', () => {
     expect(startInput).toHaveAttribute('max', '12:00');
     expect(startInput).toHaveAttribute('step', '1800');
     expect(startInput).toHaveValue('10:00');
-    expect(endInput).toHaveValue('10:45');
+    expect(endInput).toHaveValue('11:00');
     expect(screen.getByRole('button', { name: 'Criar reserva' })).toBeEnabled();
 
     fireEvent.change(dateInput, { target: { value: '2026-07-14' } });

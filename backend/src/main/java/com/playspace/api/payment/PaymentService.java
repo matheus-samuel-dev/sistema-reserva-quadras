@@ -10,6 +10,7 @@ import com.playspace.api.notification.NotificationService;
 import com.playspace.api.reservation.ReservationRepository;
 import com.playspace.api.reservation.ReservationStatus;
 import com.playspace.api.settings.PlatformSettingsRepository;
+import com.playspace.api.settings.BusinessTimeService;
 import com.playspace.api.user.AppUser;
 import com.playspace.api.user.Role;
 import java.time.OffsetDateTime;
@@ -33,6 +34,7 @@ public class PaymentService {
     private final NotificationService notifications;
     private final AuditService audit;
     private final PlatformSettingsRepository settingsRepository;
+    private final BusinessTimeService businessTime;
 
     public PaymentService(
             PaymentRepository payments,
@@ -40,7 +42,8 @@ public class PaymentService {
             CourtRepository courts,
             NotificationService notifications,
             AuditService audit,
-            PlatformSettingsRepository settingsRepository
+            PlatformSettingsRepository settingsRepository,
+            BusinessTimeService businessTime
     ) {
         this.payments = payments;
         this.reservations = reservations;
@@ -48,10 +51,14 @@ public class PaymentService {
         this.notifications = notifications;
         this.audit = audit;
         this.settingsRepository = settingsRepository;
+        this.businessTime = businessTime;
     }
 
     @Transactional
     public Payment processDemo(PaymentRequest request, AppUser actor) {
+        if (!request.approve()) {
+            throw new BusinessException("Confirme a simulação para concluir o pagamento.");
+        }
         if (request.method() == null) {
             throw new BusinessException("O método de pagamento é obrigatório.");
         }
@@ -69,6 +76,9 @@ public class PaymentService {
         }
         if (reservation.getStatus() != ReservationStatus.PENDENTE) {
             throw new ConflictException("Somente reservas pendentes podem ser pagas.");
+        }
+        if (!java.time.LocalDateTime.of(reservation.getDate(), reservation.getStartTime()).isAfter(businessTime.now())) {
+            throw new ConflictException("Não é possível pagar uma reserva cujo horário já começou.");
         }
 
         var court = courts.findByIdForUpdate(reservation.getCourt().getId())
@@ -92,7 +102,7 @@ public class PaymentService {
         payment.setAmount(reservation.getTotalValue());
         payment.setTransactionCode("PAY-" + UUID.randomUUID().toString().substring(0, 10).toUpperCase());
         payment.setStatus(PaymentStatus.APROVADO);
-        payment.setPaidAt(OffsetDateTime.now());
+        payment.setPaidAt(businessTime.nowWithOffset());
         reservation.setStatus(ReservationStatus.CONFIRMADA);
         reservation.setPaymentMethod(request.method());
         var currentHistory = reservation.getHistory() == null ? "" : reservation.getHistory() + "\n";
@@ -117,7 +127,7 @@ public class PaymentService {
 
         var reservation = reservations.findByIdForUpdate(payment.getReservation().getId())
                 .orElseThrow(() -> new NotFoundException("Reserva não encontrada."));
-        var refundedAt = OffsetDateTime.now();
+        var refundedAt = businessTime.nowWithOffset();
         payment.setStatus(PaymentStatus.CANCELADO);
         payment.setRefundedAt(refundedAt);
 

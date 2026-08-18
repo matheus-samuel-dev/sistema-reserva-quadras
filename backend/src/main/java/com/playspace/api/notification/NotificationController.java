@@ -1,6 +1,5 @@
 package com.playspace.api.notification;
 
-import com.playspace.api.common.NotFoundException;
 import com.playspace.api.security.CurrentUserService;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -13,34 +12,36 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/notifications")
 public class NotificationController {
-    private final NotificationRepository notifications;
+    private final NotificationService notifications;
     private final CurrentUserService currentUser;
 
-    public NotificationController(NotificationRepository notifications, CurrentUserService currentUser) {
+    public NotificationController(NotificationService notifications, CurrentUserService currentUser) {
         this.notifications = notifications;
         this.currentUser = currentUser;
     }
 
     @GetMapping
-    List<Notification> list() {
-        return notifications.findByUserIdOrderByCreatedAtDesc(currentUser.user().getId());
+    List<NotificationResponse> list() {
+        return notifications.list(currentUser.user().getId());
     }
 
     @GetMapping("/unread-count")
     long unreadCount() {
-        return notifications.countByUserIdAndReadFalse(currentUser.user().getId());
+        return notifications.unreadCount(currentUser.user().getId());
     }
 
     @PutMapping("/{id}/read")
-    Notification markRead(@PathVariable Long id) {
-        var notification = notifications.findByIdAndUserId(id, currentUser.user().getId())
-                .orElseThrow(() -> new NotFoundException("Notificação não encontrada."));
-        notification.setRead(true);
-        return notifications.save(notification);
+    NotificationResponse markRead(@PathVariable Long id) {
+        return notifications.markRead(id, currentUser.user().getId());
+    }
+
+    @PutMapping("/read-all")
+    NotificationsReadResponse markAllRead() {
+        return notifications.markAllRead(currentUser.user().getId());
     }
 
     @DeleteMapping
     void clear() {
-        notifications.findByUserIdOrderByCreatedAtDesc(currentUser.user().getId()).forEach(notifications::delete);
+        notifications.clear(currentUser.user().getId());
     }
 }

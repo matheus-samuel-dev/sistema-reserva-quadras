@@ -1,0 +1,8 @@
+spring:
+  flyway:
+    # Instalações anteriores ao Flyway já possuem o equivalente ao schema V1.
+    # O baseline só é habilitado no profile demo para adotar esse volume sem
+    # apagar dados; ambientes não-demo continuam exigindo histórico explícito.
+    baseline-on-migrate: true
+    baseline-version: 1
+    baseline-description: Legacy Hibernate schema

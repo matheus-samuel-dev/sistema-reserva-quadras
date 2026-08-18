@@ -17,8 +17,8 @@ public interface SportsProfileRepository extends JpaRepository<SportsProfile, Lo
             where p.discoverable = true
               and p.user.active = true
               and p.user.id <> :viewerId
-              and (:name is null or lower(p.user.name) like lower(concat('%', :name, '%')))
-              and (:city is null or lower(p.city) like lower(concat('%', :city, '%')))
+              and (:name = '' or lower(p.user.name) like lower(concat('%', :name, '%')))
+              and (:city = '' or lower(p.city) like lower(concat('%', :city, '%')))
               and (:modality is null or m.modality = :modality)
               and (:level is null or m.level = :level)
               and (:objective is null or p.objective = :objective)

@@ -5,7 +5,10 @@ import com.playspace.api.common.BusinessException;
 import com.playspace.api.modality.SportModalityService;
 import com.playspace.api.security.CurrentUserService;
 import java.time.LocalTime;
+import java.time.DateTimeException;
+import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.stream.Collectors;
@@ -30,6 +33,37 @@ public class SettingsService {
     @Transactional(readOnly = true)
     public SettingsResponse get() {
         return response(required());
+    }
+
+    @Transactional(readOnly = true)
+    public PublicSettingsResponse getPublic() {
+        var entity = required();
+        var activeModalities = modalities.activeCodes();
+        var allPrices = modalities.pricesByCode();
+        var activePrices = new LinkedHashMap<String, java.math.BigDecimal>();
+        activeModalities.forEach(code -> activePrices.put(code, allPrices.get(code)));
+        var days = Arrays.stream(entity.getOperatingDays().split(","))
+                .filter(value -> !value.isBlank())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        return new PublicSettingsResponse(
+                entity.getCompanyName(),
+                entity.getTimezone(),
+                entity.getOpeningTime(),
+                entity.getClosingTime(),
+                display(entity.getOpeningTime()) + " - " + display(entity.getClosingTime()),
+                days,
+                entity.getCancellationRuleHours(),
+                entity.getMinimumReservationMinutes(),
+                entity.getMaximumAdvanceDays(),
+                entity.getSlotMinutes(),
+                activeModalities,
+                activePrices,
+                entity.isAcceptPix(),
+                entity.isAcceptCard(),
+                entity.getPrimaryColor(),
+                entity.getLogoUrl(),
+                entity.getDefaultTheme()
+        );
     }
 
     @Transactional
@@ -80,10 +114,15 @@ public class SettingsService {
         if (request.acceptPix() && (request.pixKey() == null || request.pixKey().isBlank())) {
             throw new BusinessException("Informe a chave PIX quando o PIX estiver ativo.");
         }
+        try {
+            ZoneId.of(request.timezone().trim());
+        } catch (DateTimeException exception) {
+            throw new BusinessException("Informe um fuso horário IANA válido, como America/Sao_Paulo.");
+        }
     }
 
     private PlatformSettings required() {
-        return settings.findFirstByOrderByIdAsc().orElseThrow(() -> new IllegalStateException("Configuracoes iniciais ausentes."));
+        return settings.findFirstByOrderByIdAsc().orElseThrow(() -> new IllegalStateException("Configurações iniciais ausentes."));
     }
 
     private SettingsResponse response(PlatformSettings entity) {

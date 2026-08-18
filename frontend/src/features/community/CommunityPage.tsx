@@ -1,4 +1,4 @@
-import { Edit3, Heart, MessageCircle, MoreHorizontal, Plus, Send, Share2, Trash2 } from 'lucide-react';
+import { Edit3, Heart, LoaderCircle, MessageCircle, MoreHorizontal, Plus, Send, Share2, Trash2 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import { Avatar } from '../../components/Avatar';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -35,6 +35,7 @@ export function CommunityPage() {
   const [deleteCommentId, setDeleteCommentId] = useState('');
   const [visible, setVisible] = useState(6);
   const [submitting, setSubmitting] = useState(false);
+  const [commentsLoading, setCommentsLoading] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
@@ -87,10 +88,13 @@ export function CommunityPage() {
     setCommentText('');
     setEditingCommentId('');
     setError('');
+    setCommentsLoading(true);
     try {
       await loadCommunityComments(postId);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Não foi possível carregar os comentários.');
+    } finally {
+      setCommentsLoading(false);
     }
   };
 
@@ -218,6 +222,7 @@ export function CommunityPage() {
         <div className="grid gap-4">
           {commentsPost && <div className="rounded-lg border border-line bg-[var(--surface-2)] p-4"><p className="text-sm font-bold">{commentsPost.authorName}</p><p className="mt-1 text-sm text-muted">{commentsPost.content}</p></div>}
           <div className="grid max-h-[45dvh] gap-3 overflow-y-auto pr-1">
+            {commentsLoading && <p className="flex items-center justify-center gap-2 py-8 text-sm text-muted" role="status"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Carregando comentários...</p>}
             {(commentsPost?.commentItems ?? []).map((comment) => {
               const editable = user.role === 'ADMIN' || comment.authorId === user.id || comment.editable;
               return <article key={comment.id} className="soft-panel rounded-lg p-3">
@@ -228,11 +233,11 @@ export function CommunityPage() {
                 </div>
               </article>;
             })}
-            {(commentsPost?.commentItems ?? []).length === 0 && <p className="py-8 text-center text-sm text-muted">Ainda não há comentários. Seja a primeira pessoa a conversar.</p>}
+            {!commentsLoading && (commentsPost?.commentItems ?? []).length === 0 && <p className="py-8 text-center text-sm text-muted">Ainda não há comentários. Seja a primeira pessoa a conversar.</p>}
           </div>
           <form className="grid gap-3 border-t border-line pt-4" onSubmit={submitComment}>
             <label className="sr-only" htmlFor="community-comment">Comentário</label>
-            <textarea id="community-comment" className="app-input min-h-24 resize-y" value={commentText} onChange={(event) => setCommentText(event.target.value)} maxLength={800} placeholder="Escreva um comentário..." />
+            <textarea id="community-comment" className="app-input min-h-24 resize-y" value={commentText} onChange={(event) => setCommentText(event.target.value)} maxLength={800} placeholder="Escreva um comentário..." disabled={commentsLoading} />
             {error && <p className="text-sm text-[var(--danger)]" role="alert">{error}</p>}
             <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-muted">{commentText.length}/800</span><div className="flex gap-2">{editingCommentId && <button className="ghost-button min-h-11 rounded-lg px-3 py-2 text-sm font-bold" type="button" onClick={() => { setEditingCommentId(''); setCommentText(''); }}>Cancelar edição</button>}<button className="neon-button inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2 text-sm font-black disabled:opacity-60" type="submit" disabled={submitting || !commentText.trim()}><Send className="h-4 w-4" />{submitting ? 'Enviando...' : editingCommentId ? 'Atualizar' : 'Comentar'}</button></div></div>
           </form>

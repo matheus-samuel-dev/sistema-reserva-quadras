@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { AppDataProvider } from '../contexts/AppDataContext';
 import { AuthProvider } from '../contexts/AuthContext';
+import { getPostLoginDestination } from '../features/auth/LoginPage';
 
 function renderApp(initialEntries = ['/login']) {
   return render(
@@ -23,6 +24,12 @@ beforeEach(() => {
 });
 
 describe('PlaySpace frontend', () => {
+  it('does not redirect a client to a previous admin-only route', () => {
+    expect(getPostLoginDestination('CLIENTE', '/admin/configuracoes')).toBe('/app');
+    expect(getPostLoginDestination('ADMIN', '/app/agenda')).toBe('/admin');
+    expect(getPostLoginDestination('CLIENTE', '/app/agenda')).toBe('/app/agenda');
+  });
+
   it('logs in as admin and shows the dashboard', async () => {
     const user = userEvent.setup();
     renderApp();

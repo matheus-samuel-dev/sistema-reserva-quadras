@@ -5,6 +5,9 @@ import com.playspace.api.security.CurrentUserService;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,29 +37,58 @@ public class ReservationController {
 
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
-    List<Reservation> list(
+    List<ReservationResponse> list(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) ReservationStatus status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @RequestParam(required = false) Long courtId,
             @RequestParam(required = false) String modality
     ) {
+        var normalizedSearch = search == null || search.isBlank() ? null : search.strip().toLowerCase(Locale.ROOT);
         var normalizedModality = modality == null || modality.isBlank() ? null : modalities.resolveCode(modality);
-        return reservations.search(search, status, date, courtId, normalizedModality);
+        Specification<Reservation> specification = Specification.where(null);
+        if (status != null) {
+            specification = specification.and((root, query, builder) -> builder.equal(root.get("status"), status));
+        }
+        if (date != null) {
+            specification = specification.and((root, query, builder) -> builder.equal(root.get("date"), date));
+        }
+        if (courtId != null) {
+            specification = specification.and((root, query, builder) -> builder.equal(root.get("court").get("id"), courtId));
+        }
+        if (normalizedModality != null) {
+            specification = specification.and((root, query, builder) -> builder.equal(root.get("modality"), normalizedModality));
+        }
+        if (normalizedSearch != null) {
+            var pattern = "%" + normalizedSearch + "%";
+            specification = specification.and((root, query, builder) -> builder.or(
+                    builder.like(builder.lower(root.get("code")), pattern),
+                    builder.like(builder.lower(root.get("client").get("name")), pattern),
+                    builder.like(builder.lower(root.get("court").get("name")), pattern)
+            ));
+        }
+        var sort = Sort.by(Sort.Order.desc("date"), Sort.Order.desc("startTime"));
+        return reservations.findAll(specification, sort).stream()
+                .map(ReservationResponse::from)
+                .toList();
     }
 
     @GetMapping("/my")
-    List<Reservation> myReservations() {
-        return reservations.findByClientIdOrderByDateDescStartTimeDesc(currentUser.user().getId());
+    List<ReservationResponse> myReservations() {
+        return reservations.findByClientIdOrderByDateDescStartTimeDesc(currentUser.user().getId()).stream()
+                .map(ReservationResponse::from)
+                .toList();
     }
 
     @GetMapping("/week")
     @PreAuthorize("hasRole('ADMIN')")
-    List<Reservation> week(
+    List<ReservationResponse> week(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end
     ) {
-        return reservations.findByDateBetweenOrderByDateAscStartTimeAsc(start, end);
+        return reservations.findByDateBetweenOrderByDateAscStartTimeAsc(start, end).stream()
+                .map(ReservationResponse::from)
+                .toList();
     }
 
     @GetMapping("/availability")
@@ -68,18 +100,23 @@ public class ReservationController {
     }
 
     @PostMapping
-    Reservation create(@Valid @RequestBody ReservationRequest request) {
-        return service.create(request, currentUser.user());
+    ReservationResponse create(@Valid @RequestBody ReservationRequest request) {
+        return ReservationResponse.from(service.create(request, currentUser.user()));
+    }
+
+    @PutMapping("/{id}")
+    ReservationResponse update(@PathVariable Long id, @Valid @RequestBody ReservationRequest request) {
+        return ReservationResponse.from(service.update(id, request, currentUser.user()));
     }
 
     @PutMapping("/{id}/status/{status}")
     @PreAuthorize("hasRole('ADMIN')")
-    Reservation updateStatus(@PathVariable Long id, @PathVariable ReservationStatus status) {
-        return service.updateStatus(id, status, currentUser.user());
+    ReservationResponse updateStatus(@PathVariable Long id, @PathVariable ReservationStatus status) {
+        return ReservationResponse.from(service.updateStatus(id, status, currentUser.user()));
     }
 
     @PutMapping("/{id}/cancel")
-    Reservation cancel(@PathVariable Long id) {
-        return service.cancel(id, currentUser.user());
+    ReservationResponse cancel(@PathVariable Long id) {
+        return ReservationResponse.from(service.cancel(id, currentUser.user()));
     }
 }

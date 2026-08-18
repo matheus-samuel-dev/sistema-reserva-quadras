@@ -26,18 +26,20 @@ public class PaymentController {
 
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
-    List<Payment> list() {
-        return payments.findAll();
+    List<PaymentResponse> list() {
+        return payments.findAll().stream().map(PaymentResponse::from).toList();
     }
 
     @GetMapping("/my")
-    List<Payment> my() {
-        return payments.findByReservationClientIdOrderByCreatedAtDesc(currentUser.user().getId());
+    List<PaymentResponse> my() {
+        return payments.findByReservationClientIdOrderByCreatedAtDesc(currentUser.user().getId()).stream()
+                .map(PaymentResponse::from)
+                .toList();
     }
 
     @PostMapping("/demo")
-    Payment process(@Valid @RequestBody PaymentRequest request) {
-        return service.processDemo(request, currentUser.user());
+    PaymentResponse process(@Valid @RequestBody PaymentRequest request) {
+        return PaymentResponse.from(service.processDemo(request, currentUser.user()));
     }
 
     @PostMapping("/{id}/refund")

@@ -29,7 +29,8 @@ import type {
 
 const configuredBase = import.meta.env.VITE_API_URL?.trim();
 export const API_BASE_URL = (configuredBase || '/api').replace(/\/$/, '');
-export const remoteApiEnabled = import.meta.env.MODE !== 'test';
+export const localDemoEnabled = import.meta.env.MODE === 'test' || import.meta.env.VITE_DEMO_MODE === 'true';
+export const remoteApiEnabled = !localDemoEnabled;
 
 type ApiErrorPayload = {
   error?: string;
@@ -97,15 +98,10 @@ const request = async <T>(
 
 export const apiRequest = request;
 
-const optionalRequest = async <T>(path: string, token: string): Promise<T | undefined> => {
-  try {
-    return await request<T>(path, {}, token);
-  } catch (error) {
-    // Falhas de autenticação nunca são mascaradas como indisponibilidade de um
-    // módulo opcional; elas precisam invalidar a sessão inteira.
-    if (error instanceof ApiRequestError && error.status === 401) throw error;
-    return undefined;
-  }
+const moduleRequest = async <T>(path: string, token: string): Promise<T> => {
+  // A hidratação é intencionalmente atômica: omitir silenciosamente um módulo
+  // produziria uma sessão conectada misturada com o baseline demonstrativo.
+  return request<T>(path, {}, token);
 };
 
 export type ApiModality = {
@@ -815,6 +811,8 @@ export const fetchRankingWithApi = async (period: 'WEEKLY' | 'MONTHLY' | 'ANNUAL
 };
 
 export const mapApiSettings = (raw: ApiSettings): Settings => {
+  const openingTime = String(raw.openingTime ?? '08:00').slice(0, 5);
+  const closingTime = String(raw.closingTime ?? '22:00').slice(0, 5);
   const modalities = Array.isArray(raw.modalities)
     ? raw.modalities.map(pickModality).filter((item, index, list) => list.indexOf(item) === index)
     : [];
@@ -831,9 +829,9 @@ export const mapApiSettings = (raw: ApiSettings): Settings => {
     companyPhone: String(raw.companyPhone ?? ''),
     address: String(raw.address ?? ''),
     timezone: String(raw.timezone ?? 'America/Sao_Paulo'),
-    openingTime: String(raw.openingTime ?? '08:00').slice(0, 5),
-    closingTime: String(raw.closingTime ?? '22:00').slice(0, 5),
-    hours: String(raw.hours ?? '08:00 - 22:00'),
+    openingTime,
+    closingTime,
+    hours: String(raw.hours ?? `${openingTime} - ${closingTime}`),
     operatingDays: raw.operatingDays ?? ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'],
     cancelationRuleHours: Number(raw.cancelationRuleHours ?? 2),
     minimumReservationMinutes: Number(raw.minimumReservationMinutes ?? 60),
@@ -904,14 +902,14 @@ export const getCurrentUser = async (token: string) => {
 export const fetchCoreData = async (token: string, role: Role) => {
   const range = availabilityWindow();
   const communityFeed = async () => {
-    const page = await optionalRequest<ApiPage<ApiCommunityPost>>('/community/posts?size=50', token);
+    const page = await moduleRequest<ApiPage<ApiCommunityPost>>('/community/posts?size=50', token);
     if (Array.isArray(page?.content)) return page.content;
-    return optionalRequest<ApiCommunityPost[]>('/community/feed', token);
+    return moduleRequest<ApiCommunityPost[]>('/community/feed', token);
   };
   const championshipFeed = async () => {
-    const page = await optionalRequest<ApiPage<ApiChampionship>>('/championships?size=50', token);
+    const page = await moduleRequest<ApiPage<ApiChampionship>>('/championships?size=50', token);
     if (Array.isArray(page?.content)) return page.content;
-    return optionalRequest<ApiChampionship[]>('/community/championships', token);
+    return moduleRequest<ApiChampionship[]>('/community/championships', token);
   };
   const [
     modalityCatalog,
@@ -946,19 +944,19 @@ export const fetchCoreData = async (token: string, role: Role) => {
     request<Record<string, unknown>[]>('/notifications', {}, token),
     role === 'ADMIN' ? request<ApiUser[]>('/users', {}, token) : Promise.resolve<ApiUser[]>([]),
     communityFeed(),
-    optionalRequest<ApiPartnerAd[]>('/community/partners', token),
+    moduleRequest<ApiPartnerAd[]>('/community/partners', token),
     championshipFeed(),
-    role === 'CLIENTE' ? optionalRequest<ApiPage<ApiSportsProfile>>('/partners?size=50', token) : Promise.resolve(undefined),
-    role === 'CLIENTE' ? optionalRequest<ApiSportsProfile>('/partners/profiles/me', token) : Promise.resolve(undefined),
-    role === 'CLIENTE' ? optionalRequest<ApiPage<ApiPartnerInterest>>('/partner-interests?direction=RECEBIDOS&size=100', token) : Promise.resolve(undefined),
-    role === 'CLIENTE' ? optionalRequest<ApiPage<ApiPartnerInterest>>('/partner-interests?direction=ENVIADOS&size=100', token) : Promise.resolve(undefined),
-    role === 'CLIENTE' ? optionalRequest<ApiPage<ApiChampionshipEnrollment>>('/championships/enrollments/my?size=100', token) : Promise.resolve(undefined),
-    optionalRequest<Record<string, unknown>>('/profile/preferences', token),
-    optionalRequest<ApiAchievement[]>('/community/achievements/my', token),
-    optionalRequest<ApiReview[]>('/community/reviews', token),
-    optionalRequest<ApiRankingEntry[]>('/community/ranking', token),
-    role === 'ADMIN' ? optionalRequest<ApiSettings>('/settings', token) : Promise.resolve(undefined),
-    role === 'ADMIN' ? optionalRequest<ApiAdminDashboard>('/dashboard/admin', token) : Promise.resolve(undefined)
+    role === 'CLIENTE' ? moduleRequest<ApiPage<ApiSportsProfile>>('/partners?size=50', token) : Promise.resolve(undefined),
+    role === 'CLIENTE' ? moduleRequest<ApiSportsProfile>('/partners/profiles/me', token) : Promise.resolve(undefined),
+    role === 'CLIENTE' ? moduleRequest<ApiPage<ApiPartnerInterest>>('/partner-interests?direction=RECEBIDOS&size=100', token) : Promise.resolve(undefined),
+    role === 'CLIENTE' ? moduleRequest<ApiPage<ApiPartnerInterest>>('/partner-interests?direction=ENVIADOS&size=100', token) : Promise.resolve(undefined),
+    role === 'CLIENTE' ? moduleRequest<ApiPage<ApiChampionshipEnrollment>>('/championships/enrollments/my?size=100', token) : Promise.resolve(undefined),
+    moduleRequest<Record<string, unknown>>('/profile/preferences', token),
+    moduleRequest<ApiAchievement[]>('/community/achievements/my', token),
+    moduleRequest<ApiReview[]>('/community/reviews', token),
+    moduleRequest<ApiRankingEntry[]>('/community/ranking', token),
+    role === 'ADMIN' ? moduleRequest<ApiSettings>('/settings', token) : moduleRequest<ApiSettings>('/settings/public', token),
+    role === 'ADMIN' ? moduleRequest<ApiAdminDashboard>('/dashboard/admin', token) : Promise.resolve(undefined)
   ]);
 
   const mappedModalityCatalog = setApiModalityCatalog(modalityCatalog);
@@ -989,28 +987,36 @@ export const fetchCoreData = async (token: string, role: Role) => {
     achievements: achievements?.map(mapApiAchievement),
     reviews: reviews?.map(mapApiReview),
     ranking: ranking?.map(mapApiRankingEntry),
-    settings: settings ? mapApiSettings(settings) : undefined,
+    settings: mapApiSettings(settings),
     activities: dashboard?.activity?.map(mapApiActivity),
     availabilityRange: role === 'CLIENTE' ? range : undefined
   };
 };
 
+const reservationPayload = (input: ReservationFormInput) => ({
+  clientId: input.clientId ? Number(input.clientId) : null,
+  courtId: Number(input.courtId),
+  date: input.date,
+  startTime: input.startTime,
+  endTime: input.endTime,
+  players: input.players,
+  paymentMethod: paymentMethodToApi[input.paymentMethod],
+  notes: input.notes
+});
+
 export const createReservationWithApi = async (input: ReservationFormInput, token: string) => {
   const raw = await request<ApiReservation>('/reservations', {
     method: 'POST',
-    body: JSON.stringify({
-      clientId: input.clientId ? Number(input.clientId) : null,
-      courtId: Number(input.courtId),
-      date: input.date,
-      startTime: input.startTime,
-      endTime: input.endTime,
-      players: input.players,
-      paymentMethod: paymentMethodToApi[input.paymentMethod],
-      notes: input.notes
-    })
+    body: JSON.stringify(reservationPayload(input))
   }, token);
   return mapApiReservation(raw);
 };
+
+export const updateReservationWithApi = async (reservationId: string, input: ReservationFormInput, token: string) =>
+  mapApiReservation(await request<ApiReservation>(`/reservations/${reservationId}`, {
+    method: 'PUT',
+    body: JSON.stringify(reservationPayload(input))
+  }, token));
 
 export const cancelReservationWithApi = async (reservationId: string, token: string) =>
   mapApiReservation(await request<ApiReservation>(`/reservations/${reservationId}/cancel`, { method: 'PUT' }, token));
@@ -1101,6 +1107,10 @@ export const markNotificationWithApi = async (notificationId: string, token: str
   await request(`/notifications/${notificationId}/read`, { method: 'PUT' }, token);
 };
 
+export const markAllNotificationsWithApi = async (token: string) => {
+  await request('/notifications/read-all', { method: 'PUT' }, token);
+};
+
 export const clearNotificationsWithApi = async (token: string) => {
   await request('/notifications', { method: 'DELETE' }, token);
 };
@@ -1109,11 +1119,6 @@ export const fetchSystemStatus = async (token: string) => request<Record<string,
 
 export const likePostWithApi = async (postId: string, token: string) => {
   return mapApiCommunityPost(await request<ApiCommunityPost>(`/community/feed/${postId}/like`, { method: 'POST' }, token));
-};
-
-export const enrollInChampionshipWithApi = async (championshipId: string, token: string) => {
-  const response = await request<{ message?: string }>(`/community/championships/${championshipId}/enroll`, { method: 'POST' }, token);
-  return String(response.message ?? 'Inscrição confirmada.');
 };
 
 export const fetchCommunityPostsWithApi = async (token: string, page = 0, size = 20) => {
@@ -1195,6 +1200,7 @@ const championshipPayload = (item: Championship) => ({
   registrationDeadline: item.registrationDeadline,
   maxParticipants: item.maxParticipants,
   format: item.format,
+  categories: item.categories,
   prize: item.prize,
   registrationFee: item.registrationFee ?? 0,
   regulation: item.regulation,

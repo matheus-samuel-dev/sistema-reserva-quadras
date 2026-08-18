@@ -8,15 +8,18 @@ import com.playspace.api.court.CourtRepository;
 import com.playspace.api.modality.SportModalityService;
 import com.playspace.api.notification.NotificationService;
 import com.playspace.api.security.CurrentUserService;
+import com.playspace.api.settings.BusinessTimeService;
 import com.playspace.api.user.AppUser;
 import com.playspace.api.user.Role;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +42,7 @@ public class ChampionshipService {
     private final NotificationService notifications;
     private final AuditService audit;
     private final SportModalityService modalities;
+    private final BusinessTimeService businessTime;
 
     public ChampionshipService(
             ChampionshipRepository championships,
@@ -47,7 +51,8 @@ public class ChampionshipService {
             CurrentUserService currentUser,
             NotificationService notifications,
             AuditService audit,
-            SportModalityService modalities
+            SportModalityService modalities,
+            BusinessTimeService businessTime
     ) {
         this.championships = championships;
         this.enrollments = enrollments;
@@ -56,6 +61,7 @@ public class ChampionshipService {
         this.notifications = notifications;
         this.audit = audit;
         this.modalities = modalities;
+        this.businessTime = businessTime;
     }
 
     @Transactional(readOnly = true)
@@ -69,8 +75,40 @@ public class ChampionshipService {
         var user = currentUser.user();
         var normalizedCity = city == null || city.isBlank() ? null : city.strip();
         var normalizedModality = modality == null || modality.isBlank() ? null : modalities.resolveCode(modality);
-        return championships.search(normalizedModality, status, normalizedCity, fromDate, user.getRole() == Role.ADMIN, pageable)
+        var filters = searchFilters(normalizedModality, status, normalizedCity, fromDate, user.getRole() == Role.ADMIN);
+        return championships.findAll(filters, pageable)
                 .map(item -> response(item, user));
+    }
+
+    private Specification<ChampionshipEvent> searchFilters(
+            String modality,
+            ChampionshipStatus status,
+            String city,
+            LocalDate fromDate,
+            boolean includeDraft
+    ) {
+        return (root, query, builder) -> {
+            var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
+            if (modality != null) {
+                predicates.add(builder.equal(root.get("modality"), modality));
+            }
+            if (status != null) {
+                predicates.add(builder.equal(root.get("status"), status));
+            }
+            if (city != null) {
+                predicates.add(builder.like(
+                        builder.lower(root.get("city")),
+                        "%" + city.toLowerCase(Locale.ROOT) + "%"
+                ));
+            }
+            if (fromDate != null) {
+                predicates.add(builder.greaterThanOrEqualTo(root.get("startDate"), fromDate));
+            }
+            if (!includeDraft) {
+                predicates.add(builder.notEqual(root.get("status"), ChampionshipStatus.RASCUNHO));
+            }
+            return builder.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
     }
 
     @Transactional(readOnly = true)
@@ -177,7 +215,7 @@ public class ChampionshipService {
         var player = requireClient();
         var championship = championships.findByIdForUpdate(championshipId)
                 .orElseThrow(() -> new NotFoundException("Campeonato não encontrado."));
-        if (!LocalDate.now().isBefore(championship.getStartDate())
+        if (!businessTime.today().isBefore(championship.getStartDate())
                 || championship.getStatus() == ChampionshipStatus.EM_ANDAMENTO
                 || championship.getStatus() == ChampionshipStatus.CONCLUIDO) {
             throw new BusinessException("O prazo para cancelar esta inscrição foi encerrado.");
@@ -186,7 +224,7 @@ public class ChampionshipService {
                 .filter(item -> item.getStatus() == EnrollmentStatus.ATIVA)
                 .orElseThrow(() -> new NotFoundException("Inscrição ativa não encontrada."));
         enrollment.setStatus(EnrollmentStatus.CANCELADA);
-        enrollment.setCancelledAt(OffsetDateTime.now());
+        enrollment.setCancelledAt(businessTime.nowWithOffset());
         enrollments.save(enrollment);
         notifications.create(player, "Inscrição cancelada", "Sua inscrição em " + championship.getName() + " foi cancelada.", "CAMPEONATO");
         audit.record(player, "Inscrição cancelada no campeonato " + championship.getName(), "CAMPEONATO");
@@ -207,7 +245,7 @@ public class ChampionshipService {
 
     private void validateRequest(ChampionshipRequest request) {
         if (request.endDate().isBefore(request.startDate())) {
-            throw new BusinessException("A data de termino deve ser igual ou posterior a data de inicio.");
+            throw new BusinessException("A data de término deve ser igual ou posterior à data de início.");
         }
         if (request.registrationDeadline().isAfter(request.startDate())) {
             throw new BusinessException("O prazo de inscrição não pode ser posterior ao início do campeonato.");
@@ -248,7 +286,7 @@ public class ChampionshipService {
             throw new BusinessException("Transição de status não permitida: " + championship.getStatus() + " para " + target + ".");
         }
         if (target == ChampionshipStatus.INSCRICOES_ABERTAS
-                && championship.getRegistrationDeadline().isBefore(LocalDate.now())) {
+                && championship.getRegistrationDeadline().isBefore(businessTime.today())) {
             throw new BusinessException("Não é possível abrir inscrições com o prazo encerrado.");
         }
         championship.setStatus(target);
@@ -258,7 +296,7 @@ public class ChampionshipService {
         if (championship.getStatus() != ChampionshipStatus.INSCRICOES_ABERTAS) {
             throw new BusinessException("As inscrições deste campeonato não estão abertas.");
         }
-        if (LocalDate.now().isAfter(championship.getRegistrationDeadline())) {
+        if (businessTime.today().isAfter(championship.getRegistrationDeadline())) {
             throw new BusinessException("O prazo de inscrição foi encerrado.");
         }
     }
@@ -279,7 +317,7 @@ public class ChampionshipService {
     private AppUser requireClient() {
         var user = currentUser.user();
         if (user.getRole() != Role.CLIENTE) {
-            throw new AccessDeniedException("Apenas jogadores podem realizar inscricoes.");
+            throw new AccessDeniedException("Apenas jogadores podem realizar inscrições.");
         }
         return user;
     }

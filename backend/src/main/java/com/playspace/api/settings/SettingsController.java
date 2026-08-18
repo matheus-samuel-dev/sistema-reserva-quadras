@@ -10,15 +10,19 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/settings")
-@PreAuthorize("hasRole('ADMIN')")
 public class SettingsController {
     private final SettingsService service;
 
     public SettingsController(SettingsService service) { this.service = service; }
 
     @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
     SettingsResponse get() { return service.get(); }
 
+    @GetMapping("/public")
+    PublicSettingsResponse getPublic() { return service.getPublic(); }
+
     @PutMapping
+    @PreAuthorize("hasRole('ADMIN')")
     SettingsResponse update(@Valid @RequestBody SettingsRequest request) { return service.update(request); }
 }

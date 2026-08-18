@@ -19,13 +19,13 @@ import {
   deleteCommunityPostWithApi,
   deactivateUserWithApi,
   enrollChampionshipWithApi,
-  enrollInChampionshipWithApi,
   fetchAvailabilityRangeWithApi,
   fetchCoreData,
   fetchCommunityCommentsWithApi,
   fetchChampionshipParticipantsWithApi,
   askAiWithApi,
   likePostWithApi,
+  markAllNotificationsWithApi,
   markNotificationWithApi,
   mergeClientAvailability,
   payReservationWithApi,
@@ -42,6 +42,7 @@ import {
   toggleCommunityLikeWithApi,
   updateCommunityCommentWithApi,
   updateCommunityPostWithApi,
+  updateReservationWithApi,
   saveUserWithApi,
   tokenFromStorage
 } from '../lib/api';
@@ -78,6 +79,7 @@ interface AppDataContextValue {
   ensureAvailabilityRange: (start: string, end: string) => Promise<void>;
   resetSessionData: () => void;
   createReservation: (input: ReservationFormInput, actor: User) => Promise<Reservation>;
+  updateReservation: (reservationId: string, input: ReservationFormInput, actor: User) => Promise<Reservation>;
   cancelReservation: (reservationId: string, actor: User) => Promise<Reservation>;
   changeReservationStatus: (reservationId: string, status: Reservation['status'], actor: User) => Promise<Reservation>;
   payReservation: (reservationId: string, method: PaymentMethod, approve?: boolean) => Promise<Payment>;
@@ -88,6 +90,7 @@ interface AppDataContextValue {
   saveUser: (user: User) => Promise<User>;
   toggleUserActive: (userId: string) => Promise<void>;
   markNotificationRead: (notificationId: string, userId: string) => void;
+  markAllNotificationsRead: (userId: string) => Promise<void>;
   clearNotifications: (userId: string) => void;
   likePost: (postId: string, userId?: string) => Promise<void>;
   commentPost: (postId: string) => void;
@@ -101,7 +104,6 @@ interface AppDataContextValue {
   sendPartnerInterest: (receiverId: string, message: string, actor: User) => Promise<PartnerInterest>;
   respondPartnerInterest: (interestId: string, accept: boolean, actor: User) => Promise<PartnerInterest>;
   cancelPartnerInterest: (interestId: string, actor: User) => Promise<void>;
-  enrollInChampionship: (championshipId: string) => Promise<string>;
   saveChampionship: (championship: Championship, actor: User) => Promise<Championship>;
   changeChampionshipStatus: (championshipId: string, status: string, actor: User) => Promise<Championship>;
   removeChampionship: (championshipId: string, actor: User) => Promise<void>;
@@ -128,6 +130,7 @@ const DEMO_PASSWORDS_KEY = 'playspace-demo-passwords-v1';
 const AppDataContext = createContext<AppDataContextValue | null>(null);
 
 const cloneInitialState = (): PlaySpaceState => JSON.parse(JSON.stringify(initialState));
+const isStrongPassword = (value: string) => /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,72}$/.test(value);
 
 type SafeLocalPreferences = Pick<PlaySpaceState['preferences'], 'theme' | 'tourDone'>;
 
@@ -157,7 +160,11 @@ const mergeStoredDemoState = (value: unknown, safePreferences: Partial<SafeLocal
   return {
     ...fresh,
     ...candidate,
-    users: Array.isArray(candidate.users) ? candidate.users : fresh.users,
+    users: Array.isArray(candidate.users) ? candidate.users.map((user) => {
+      const sanitized = { ...user };
+      delete sanitized.temporaryPassword;
+      return sanitized;
+    }) : fresh.users,
     courts: Array.isArray(candidate.courts) ? candidate.courts : fresh.courts,
     modalityCatalog: Array.isArray(candidate.modalityCatalog) ? candidate.modalityCatalog : fresh.modalityCatalog,
     reservations: Array.isArray(candidate.reservations) ? candidate.reservations : fresh.reservations,
@@ -199,6 +206,12 @@ const minutesBetween = (start: string, end: string) => {
   return eh * 60 + em - (sh * 60 + sm);
 };
 
+const resolveTheme = (theme?: 'LIGHT' | 'DARK' | 'SYSTEM') => theme === 'LIGHT'
+  ? 'light'
+  : theme === 'DARK'
+    ? 'dark'
+    : window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+
 export function AppDataProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<PlaySpaceState>(() => loadState());
   const [dataSource, setDataSource] = useState<'api' | 'demo'>('demo');
@@ -224,6 +237,20 @@ export function AppDataProvider({ children }: PropsWithChildren) {
     }
     document.documentElement.dataset.theme = state.preferences.theme;
   }, [state.preferences.theme, state.preferences.tourDone]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const color = state.settings.primaryColor?.trim();
+    const match = color?.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    if (!match) {
+      root.style.removeProperty('--primary');
+      root.style.removeProperty('--primary-rgb');
+      return;
+    }
+    const [, red, green, blue] = match;
+    root.style.setProperty('--primary', match[0]);
+    root.style.setProperty('--primary-rgb', `${parseInt(red, 16)} ${parseInt(green, 16)} ${parseInt(blue, 16)}`);
+  }, [state.settings.primaryColor]);
 
   useEffect(() => {
     if (dataSource !== 'demo') return undefined;
@@ -276,46 +303,48 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       if (generation !== sessionGeneration.current) return;
       availabilityCoverage.current = remote.availabilityRange ? [remote.availabilityRange] : [];
       setState((current) => ({
-        ...current,
-        modalityCatalog: remote.modalityCatalog ?? current.modalityCatalog,
+        preferences: current.preferences,
+        modalityCatalog: remote.modalityCatalog,
         courts: remote.courts,
         reservations: remote.reservations,
         payments: remote.payments,
         users: actor.role === 'ADMIN'
           ? remote.users
           : [actor],
-        notifications: {
-          ...current.notifications,
-          [actor.id]: remote.notifications
-        },
+        notifications: { [actor.id]: remote.notifications },
         activities: remote.activities ?? [],
-        ...(remote.posts !== undefined ? { posts: remote.posts } : {}),
-        ...(remote.partnerAds !== undefined ? { partnerAds: remote.partnerAds } : {}),
-        ...(remote.sportsProfiles !== undefined ? { sportsProfiles: remote.sportsProfiles } : {}),
-        ...(remote.partnerInterests !== undefined ? { partnerInterests: remote.partnerInterests } : {}),
-        ...(remote.championships !== undefined ? { championships: remote.championships } : {}),
-        ...(remote.championshipEnrollments !== undefined
-          ? { championshipEnrollments: remote.championshipEnrollments }
-          : {}),
-        ...(remote.preferences !== undefined
-          ? { userPreferences: { ...current.userPreferences, [actor.id]: remote.preferences } }
-          : {}),
-        ...(remote.achievements !== undefined
-          ? { achievements: { ...current.achievements, [actor.id]: remote.achievements } }
-          : {}),
-        ...(remote.reviews !== undefined ? { reviews: remote.reviews } : {}),
-        ...(remote.ranking !== undefined ? { ranking: remote.ranking } : {}),
-        settings: remote.settings ?? {
-          ...current.settings,
-          modalities: (remote.modalityCatalog ?? current.modalityCatalog).filter((item) => item.active).map((item) => item.name),
-          defaultPrices: Object.fromEntries((remote.modalityCatalog ?? current.modalityCatalog).map((item) => [item.name, item.defaultPrice]))
-        }
+        posts: remote.posts ?? [],
+        partnerAds: remote.partnerAds ?? [],
+        sportsProfiles: remote.sportsProfiles ?? [],
+        partnerInterests: remote.partnerInterests ?? [],
+        championships: remote.championships ?? [],
+        championshipEnrollments: remote.championshipEnrollments ?? [],
+        userPreferences: remote.preferences ? { [actor.id]: remote.preferences } : {},
+        achievements: remote.achievements ? { [actor.id]: remote.achievements } : {},
+        reviews: remote.reviews ?? [],
+        ranking: remote.ranking ?? [],
+        settings: remote.settings
       }));
+      const preferredTheme = remote.preferences?.theme ?? remote.settings?.defaultTheme;
+      if (preferredTheme) {
+        setState((current) => ({
+          ...current,
+          preferences: { ...current.preferences, theme: resolveTheme(preferredTheme) }
+        }));
+      }
       setDataSource('api');
     } catch (error) {
       if (generation !== sessionGeneration.current) return;
       setDataSource('demo');
-      setConnectionError(error instanceof Error ? error.message : 'API indisponível; modo demonstração local ativado.');
+      const message = error instanceof Error
+        ? error.message
+        : 'Não foi possível sincronizar os dados do PlaySpace.';
+      setConnectionError(message);
+      setState((current) => createSessionBaseline({
+        theme: current.preferences.theme,
+        tourDone: current.preferences.tourDone
+      }));
+      throw new Error(message);
     } finally {
       if (generation === sessionGeneration.current) setIsSyncing(false);
     }
@@ -456,6 +485,75 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       }));
 
       return reservation;
+    };
+
+    const updateReservation = async (reservationId: string, input: ReservationFormInput, actor: User) => {
+      const existing = state.reservations.find((item) => item.id === reservationId);
+      if (!existing) throw new Error('Reserva não encontrada.');
+      if (actor.role !== 'ADMIN' && existing.clientId !== actor.id) throw new Error('Você não pode editar esta reserva.');
+      if (existing.status !== 'Pendente') throw new Error('Somente reservas pendentes podem ser editadas.');
+      if (toDateTime(existing.date, existing.startTime).getTime() <= Date.now()) throw new Error('Reservas iniciadas ou passadas não podem ser editadas.');
+
+      const court = state.courts.find((item) => item.id === input.courtId);
+      if (!court) throw new Error('Quadra não encontrada.');
+      if (court.status !== 'Disponível') throw new Error('A quadra selecionada não está disponível para reservas.');
+      const client = state.users.find((item) => item.id === input.clientId && item.role === 'CLIENTE' && item.active);
+      if (!client) throw new Error('Selecione um cliente ativo.');
+      if (toDateTime(input.date, input.startTime).getTime() < Date.now()) throw new Error('Escolha um horário futuro.');
+
+      const durationMinutes = minutesBetween(input.startTime, input.endTime);
+      if (durationMinutes <= 0) throw new Error('Horário final deve ser maior que o inicial.');
+      const openingTime = state.settings.openingTime ?? '08:00';
+      const closingTime = state.settings.closingTime ?? '22:00';
+      if (input.startTime < openingTime || input.endTime > closingTime) throw new Error(`Reservas permitidas apenas entre ${openingTime} e ${closingTime}.`);
+      const minimumMinutes = state.settings.minimumReservationMinutes || state.settings.slotMinutes || 60;
+      if (durationMinutes < minimumMinutes) throw new Error(`A duração mínima da reserva é de ${minimumMinutes} minutos.`);
+      const slotMinutes = Math.max(1, state.settings.slotMinutes ?? minimumMinutes);
+      const minutesFromOpening = (time: string) => {
+        const [hour, minute] = time.split(':').map(Number);
+        const [openingHour, openingMinute] = openingTime.split(':').map(Number);
+        return hour * 60 + minute - (openingHour * 60 + openingMinute);
+      };
+      if (minutesFromOpening(input.startTime) % slotMinutes !== 0 || minutesFromOpening(input.endTime) % slotMinutes !== 0) throw new Error(`Selecione horários em intervalos de ${slotMinutes} minutos.`);
+      if (input.players < 1 || input.players > court.playerCapacity) throw new Error(`A capacidade máxima desta quadra é de ${court.playerCapacity} jogadores.`);
+
+      const allowedDays = state.settings.operatingDays ?? ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+      const weekDay = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][new Date(`${input.date}T12:00:00`).getDay()];
+      if (!allowedDays.includes(weekDay as (typeof allowedDays)[number])) throw new Error('A unidade não funciona no dia selecionado.');
+      const maximumDate = new Date();
+      maximumDate.setHours(23, 59, 59, 999);
+      maximumDate.setDate(maximumDate.getDate() + (state.settings.maximumAdvanceDays ?? 90));
+      if (toDateTime(input.date, input.startTime) > maximumDate) throw new Error(`Reservas podem ser feitas com até ${state.settings.maximumAdvanceDays ?? 90} dias de antecedência.`);
+      const conflict = state.reservations.some((item) => item.id !== reservationId && item.courtId === input.courtId && item.date === input.date && activeStatuses.includes(item.status) && input.startTime < item.endTime && input.endTime > item.startTime);
+      if (conflict) throw new Error('Já existe uma reserva ativa para esta quadra no horário informado.');
+
+      const token = tokenFromStorage();
+      const generation = sessionGeneration.current;
+      const updated: Reservation = dataSource === 'api' && token
+        ? await updateReservationWithApi(reservationId, input, token)
+        : {
+            ...existing,
+            clientId: client.id,
+            clientName: client.name,
+            courtId: court.id,
+            courtName: court.name,
+            modality: court.modality,
+            date: input.date,
+            startTime: input.startTime,
+            endTime: input.endTime,
+            players: input.players,
+            totalValue: (court.pricePerHour * durationMinutes) / 60,
+            paymentMethod: input.paymentMethod,
+            notes: input.notes,
+            history: [...existing.history, `Reserva editada por ${actor.name}`]
+          };
+      if (generation !== sessionGeneration.current) return updated;
+      setState((current) => ({
+        ...current,
+        reservations: current.reservations.map((item) => item.id === reservationId ? updated : item),
+        activities: [{ id: crypto.randomUUID(), actor: actor.name, action: `Editou a reserva ${existing.code}`, category: 'Reserva', createdAt: nowIso() }, ...current.activities]
+      }));
+      return updated;
     };
 
     const cancelReservation = async (reservationId: string, actor: User) => {
@@ -687,6 +785,7 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       ensureAvailabilityRange,
       resetSessionData,
       createReservation,
+      updateReservation,
       cancelReservation,
       changeReservationStatus,
       payReservation,
@@ -729,14 +828,26 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       saveUser: async (user) => {
         const duplicate = state.users.find((item) => item.id !== user.id && item.email.toLowerCase() === user.email.toLowerCase());
         if (duplicate) throw new Error('Já existe um usuário com este e-mail.');
+        const temporaryPassword = user.temporaryPassword?.trim();
+        if (!user.id && !temporaryPassword) throw new Error('Informe uma senha provisória.');
+        if (temporaryPassword && !isStrongPassword(temporaryPassword)) throw new Error('Use ao menos 8 caracteres, com maiúscula, minúscula, número e símbolo.');
+        const sanitizedUser = { ...user };
+        delete sanitizedUser.temporaryPassword;
         const token = tokenFromStorage();
         const generation = sessionGeneration.current;
         const saved = dataSource === 'api' && token
           ? await saveUserWithApi(user, token)
-          : user.id
-            ? user
-            : { ...user, id: crypto.randomUUID() };
+          : sanitizedUser.id
+            ? sanitizedUser
+            : { ...sanitizedUser, id: crypto.randomUUID() };
         if (generation !== sessionGeneration.current) return saved;
+        if (dataSource === 'demo' && temporaryPassword) {
+          const overrides = JSON.parse(localStorage.getItem(DEMO_PASSWORDS_KEY) || '{}') as Record<string, string>;
+          const previous = state.users.find((item) => item.id === user.id);
+          if (previous && previous.email.toLowerCase() !== saved.email.toLowerCase()) delete overrides[previous.email.toLowerCase()];
+          overrides[saved.email.toLowerCase()] = temporaryPassword;
+          localStorage.setItem(DEMO_PASSWORDS_KEY, JSON.stringify(overrides));
+        }
         setState((current) => ({
           ...current,
           users: current.users.some((item) => item.id === saved.id)
@@ -775,6 +886,20 @@ export function AppDataProvider({ children }: PropsWithChildren) {
             }
           }));
         },
+      markAllNotificationsRead: async (userId) => {
+        const token = tokenFromStorage();
+        if (dataSource === 'api') {
+          if (!token) throw new Error('Sua sessão expirou. Entre novamente para atualizar as notificações.');
+          await markAllNotificationsWithApi(token);
+        }
+        setState((current) => ({
+          ...current,
+          notifications: {
+            ...current.notifications,
+            [userId]: (current.notifications[userId] ?? []).map((item) => ({ ...item, read: true }))
+          }
+        }));
+      },
       clearNotifications: (userId) =>
         {
           const token = tokenFromStorage();
@@ -1005,15 +1130,6 @@ export function AppDataProvider({ children }: PropsWithChildren) {
           partnerInterests: current.partnerInterests.map((item) => item.id === interestId ? { ...item, status: 'CANCELADO', cancelledAt: nowIso() } : item)
         }));
       },
-      enrollInChampionship: async (championshipId) => {
-        const token = tokenFromStorage();
-        if (dataSource === 'api' && token && /^\d+$/.test(championshipId)) {
-          return enrollInChampionshipWithApi(championshipId, token);
-        }
-        const championship = state.championships.find((item) => item.id === championshipId);
-        if (!championship) throw new Error('Campeonato não encontrado.');
-        return `Inscrição demonstrativa confirmada em ${championship.name}.`;
-      },
       saveChampionship: async (championship, actor) => {
         if (actor.role !== 'ADMIN') throw new Error('Apenas administradores podem gerenciar campeonatos.');
         if (!championship.name.trim() || !championship.description?.trim()) throw new Error('Informe nome e descrição do campeonato.');
@@ -1129,7 +1245,7 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       },
       changeCurrentPassword: async (user, currentPassword, newPassword, confirmation) => {
         if (newPassword !== confirmation) throw new Error('A confirmação da nova senha não confere.');
-        if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/\d/.test(newPassword)) throw new Error('Use ao menos 8 caracteres, com maiúscula, minúscula e número.');
+        if (!isStrongPassword(newPassword)) throw new Error('Use ao menos 8 caracteres, com maiúscula, minúscula, número e símbolo.');
         const token = tokenFromStorage();
         if (dataSource === 'api' && token) {
           await changePasswordWithApi(currentPassword, newPassword, confirmation, token);
@@ -1190,6 +1306,9 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       registerDemoUser: (input) => {
         const email = input.email.trim().toLowerCase();
         if (state.users.some((item) => item.email.toLowerCase() === email)) throw new Error('Já existe uma conta com este e-mail.');
+        if (input.name.trim().length < 3) throw new Error('Informe seu nome completo.');
+        if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Informe um e-mail válido.');
+        if (!isStrongPassword(input.password)) throw new Error('Use ao menos 8 caracteres, com maiúscula, minúscula, número e símbolo.');
         const defaultModality = state.modalityCatalog.find((item) => item.active)?.name ?? '';
         const user: User = {
           id: crypto.randomUUID(), name: input.name.trim(), email, role: 'CLIENTE', active: true,
@@ -1225,6 +1344,7 @@ export function AppDataProvider({ children }: PropsWithChildren) {
         setState((current) => ({
           ...current,
           settings: saved,
+          preferences: { ...current.preferences, theme: resolveTheme(saved.defaultTheme) },
           ...(remote ? { modalityCatalog: remote.modalityCatalog } : {})
         }));
         return saved;

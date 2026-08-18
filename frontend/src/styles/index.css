@@ -508,3 +508,66 @@ textarea:focus-visible {
     transition-duration: 0.001ms !important;
   }
 }
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .report-print-area,
+  .report-print-area * {
+    visibility: visible;
+  }
+
+  .report-print-area {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    color: #111827;
+    --background: #ffffff;
+    --surface: #ffffff;
+    --surface-elevated: #ffffff;
+    --surface-1: #f8fafc;
+    --surface-2: #f1f5f9;
+    --surface-hover: #f8fafc;
+    --border: #cbd5e1;
+    --border-strong: #94a3b8;
+    --line: #cbd5e1;
+    --line-strong: #94a3b8;
+    --text: #111827;
+    --text-primary: #111827;
+    --muted: #475569;
+    --text-secondary: #475569;
+    --primary: #15803d;
+    --neon: #15803d;
+    --info: #0369a1;
+    --cyan: #0369a1;
+  }
+
+  .report-print-area .glass-panel,
+  .report-print-area .soft-panel,
+  .report-print-area .app-card {
+    break-inside: avoid;
+    border-color: #cbd5e1 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+  }
+
+  .report-print-area section,
+  .report-print-area svg {
+    break-inside: avoid;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}

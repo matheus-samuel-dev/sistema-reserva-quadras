@@ -313,7 +313,7 @@ public class PartnerService {
     }
 
     private String normalizeFilter(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
+        return value == null || value.isBlank() ? "" : value.strip();
     }
 
     private String blankToNull(String value) {

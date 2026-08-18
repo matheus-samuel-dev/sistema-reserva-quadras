@@ -1,6 +1,5 @@
 package com.playspace.api.community;
 
-import com.playspace.api.common.NotFoundException;
 import com.playspace.api.security.CurrentUserService;
 import com.playspace.api.modality.SportModalityService;
 import com.playspace.api.reservation.ReservationRepository;
@@ -23,7 +22,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 @RequestMapping("/api/community")
 public class CommunityController {
     private final PartnerAdRepository partnerAds;
-    private final ChampionshipRepository championships;
     private final AchievementRepository achievements;
     private final ReviewRepository reviews;
     private final ReviewService reviewService;
@@ -34,7 +32,6 @@ public class CommunityController {
 
     public CommunityController(
             PartnerAdRepository partnerAds,
-            ChampionshipRepository championships,
             AchievementRepository achievements,
             ReviewRepository reviews,
             ReviewService reviewService,
@@ -44,7 +41,6 @@ public class CommunityController {
             SportModalityService modalities
     ) {
         this.partnerAds = partnerAds;
-        this.championships = championships;
         this.achievements = achievements;
         this.reviews = reviews;
         this.reviewService = reviewService;
@@ -59,19 +55,6 @@ public class CommunityController {
         return partnerAds.findTop20ByOrderByCreatedAtDesc().stream()
                 .map(PartnerAdResponse::from)
                 .toList();
-    }
-
-    @GetMapping("/championships")
-    List<ChampionshipResponse> championshipList() {
-        return championships.findTop12ByOrderByStartDateAsc().stream()
-                .map(ChampionshipResponse::from)
-                .toList();
-    }
-
-    @PostMapping("/championships/{id}/enroll")
-    Map<String, String> enroll(@org.springframework.web.bind.annotation.PathVariable Long id) {
-        var championship = championships.findById(id).orElseThrow(() -> new NotFoundException("Campeonato não encontrado."));
-        return Map.of("message", currentUser.user().getName() + " inscrito em " + championship.getName() + " (demo).");
     }
 
     @GetMapping("/achievements/my")
@@ -130,10 +113,4 @@ public class CommunityController {
                 .toList();
     }
 
-    @PostMapping("/championships")
-    @PreAuthorize("hasRole('ADMIN')")
-    ChampionshipResponse createChampionship(@RequestBody Championship championship) {
-        championship.setModality(modalities.requireActive(championship.getModality()).getCode());
-        return ChampionshipResponse.from(championships.save(championship));
-    }
 }

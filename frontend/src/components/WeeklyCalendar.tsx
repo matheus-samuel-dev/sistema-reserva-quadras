@@ -8,6 +8,7 @@ import { Tooltip } from './Tooltip';
 
 const headerHeight = 58;
 const weekDays: WeekDay[] = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+type SlotReservation = { reservation: Reservation; continuation: boolean };
 
 const mondayOf = (date: Date) => {
   const result = new Date(date);
@@ -69,9 +70,10 @@ export function WeeklyCalendar({
   const closingMinutes = minutesFromTime(closingTime);
   const slotMinutes = Math.max(15, settings.slotMinutes ?? 60);
   const minimumReservationMinutes = Math.max(15, settings.minimumReservationMinutes || slotMinutes);
+  const minimumSlotDuration = Math.ceil(minimumReservationMinutes / slotMinutes) * slotMinutes;
   const operatingDays = settings.operatingDays ?? weekDays;
   const maximumAdvanceDays = Math.max(1, settings.maximumAdvanceDays ?? 90);
-  const hasReservableWindow = closingMinutes - openingMinutes >= minimumReservationMinutes;
+  const hasReservableWindow = closingMinutes - openingMinutes >= minimumSlotDuration;
   const rowHeight = slotMinutes <= 30 ? 56 : 72;
 
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
@@ -165,13 +167,18 @@ export function WeeklyCalendar({
   }, [visibleReservations]);
 
   const reservationsBySlot = useMemo(() => {
-    const result = new Map<string, Reservation[]>();
+    const result = new Map<string, SlotReservation[]>();
     visibleReservations.forEach((reservation) => {
       const start = minutesFromTime(reservation.startTime);
       if (start < openingMinutes || start >= closingMinutes) return;
       const slotStart = openingMinutes + Math.floor((start - openingMinutes) / slotMinutes) * slotMinutes;
-      const key = `${reservation.date}-${timeFromMinutes(slotStart)}`;
-      result.set(key, [...(result.get(key) ?? []), reservation]);
+      const reservationEnd = Math.min(closingMinutes, minutesFromTime(reservation.endTime));
+      const lastOccupiedMinute = reservation.status === 'Cancelada' ? slotStart + 1 : reservationEnd;
+      for (let current = slotStart; current < lastOccupiedMinute; current += slotMinutes) {
+        const key = `${reservation.date}-${timeFromMinutes(current)}`;
+        const entry = { reservation, continuation: current > slotStart };
+        result.set(key, [...(result.get(key) ?? []), entry]);
+      }
     });
     return result;
   }, [closingMinutes, openingMinutes, slotMinutes, visibleReservations]);
@@ -218,7 +225,7 @@ export function WeeklyCalendar({
 
   const createForDate = (date: Date, startTime = openingTime) => {
     const start = minutesFromTime(startTime);
-    const end = Math.min(start + minimumReservationMinutes, closingMinutes);
+    const end = Math.min(start + minimumSlotDuration, closingMinutes);
     onNewReservation({ date: formatIso(date), startTime, endTime: timeFromMinutes(end) });
   };
 
@@ -351,13 +358,28 @@ export function WeeklyCalendar({
                       const isoDay = formatIso(day);
                       const key = `${isoDay}-${hour}`;
                       const slotReservations = reservationsBySlot.get(key) ?? [];
+                      const occupied = slotReservations.some(({ reservation }) => reservation.status !== 'Cancelada');
                       const selected = selectedSlot === key;
-                      const slotEnd = minutesFromTime(hour) + minimumReservationMinutes;
+                      const slotEnd = minutesFromTime(hour) + minimumSlotDuration;
                       const bookable = availabilityReady && canCreateOn(day) && slotEnd <= closingMinutes;
                       return (
                         <div key={key} className={`calendar-slot border-b border-l border-line p-1.5 transition ${selected ? 'bg-neon/10' : 'hover:bg-white/[0.035]'}`} style={{ minHeight: rowHeight }}>
-                          {slotReservations.map((reservation) => {
+                          {slotReservations.map(({ reservation, continuation }) => {
                             const durationMinutes = Math.max(1, minutesFromTime(reservation.endTime) - minutesFromTime(reservation.startTime));
+                            if (continuation) {
+                              return (
+                                <Tooltip key={`${reservation.id}-${hour}`} content={`${reservation.clientName} · ${reservation.courtName} · ${reservation.startTime}–${reservation.endTime} · ${reservation.status}`} placement="top" wrapperClassName="mb-1 w-full">
+                                  <button
+                                    className={`w-full rounded-md border px-2 py-2 text-left text-xs transition hover:-translate-y-0.5 ${getStatusMeta(reservation.status).className}`}
+                                    onClick={() => onReservationClick(reservation)}
+                                    aria-label={`Continuação da reserva ${reservation.code}, ocupada de ${reservation.startTime} a ${reservation.endTime}`}
+                                  >
+                                    <span className="block text-[10px] font-black uppercase tracking-wide text-muted">Ocupado até {reservation.endTime}</span>
+                                    <span className="mt-1 block truncate font-semibold">{reservation.courtName} · {reservation.modality}</span>
+                                  </button>
+                                </Tooltip>
+                              );
+                            }
                             return (
                               <Tooltip key={reservation.id} content={`${reservation.clientName} · ${reservation.courtName} · ${reservation.startTime}–${reservation.endTime} · ${reservation.status}`} placement="top" wrapperClassName="mb-1 w-full">
                                 <button className={`w-full rounded-md border p-2 text-left text-xs transition hover:-translate-y-0.5 ${getStatusMeta(reservation.status).className}`} onClick={() => onReservationClick(reservation)}>
@@ -369,7 +391,7 @@ export function WeeklyCalendar({
                               </Tooltip>
                             );
                           })}
-                          {slotReservations.length === 0 && (
+                          {!occupied && (
                             !isOperatingDay(day)
                               ? <div className="grid h-full min-h-11 place-items-center text-[10px] font-bold text-muted">Fechado</div>
                               : bookable

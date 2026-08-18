@@ -24,7 +24,7 @@ public interface UserRepository extends JpaRepository<AppUser, Long> {
 
     @Query("""
             select u from AppUser u
-            where (:search is null or lower(u.name) like lower(concat('%', :search, '%'))
+            where (:search = '' or lower(u.name) like lower(concat('%', :search, '%'))
                    or lower(u.email) like lower(concat('%', :search, '%')))
               and (:role is null or u.role = :role)
               and (:active is null or u.active = :active)

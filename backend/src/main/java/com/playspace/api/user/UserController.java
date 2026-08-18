@@ -71,7 +71,7 @@ public class UserController {
                               @RequestParam(required = false) Role role,
                               @RequestParam(required = false) Boolean active,
                               @PageableDefault(size = 20, sort = "name") Pageable pageable) {
-        var normalized = search == null || search.isBlank() ? null : search.trim();
+        var normalized = search == null || search.isBlank() ? "" : search.trim();
         return users.search(normalized, role, active, pageable).map(UserResponse::from);
     }
 

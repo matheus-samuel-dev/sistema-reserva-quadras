@@ -10,7 +10,6 @@ import {
   Download,
   Edit3,
   Eye,
-  FileSpreadsheet,
   Filter,
   Flame,
   Plus,
@@ -51,6 +50,7 @@ import { fetchSystemStatus, tokenFromStorage } from '../../lib/api';
 import { reservationStatusOrder } from '../../lib/status';
 import type { Court, CourtStatus, Modality, Payment, PaymentStatus, Reservation, ReservationFormInput, ReservationStatus, Role, User } from '../../lib/types';
 import { aggregatePeakHours, aggregateReservationsByModality, formatModalityName } from './dashboardAnalytics';
+import { buildReportAnalytics, buildSafeCsv, toLocalIsoDate } from './reportAnalytics';
 
 const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const courtStatuses: CourtStatus[] = ['Disponível', 'Em manutenção', 'Indisponível'];
@@ -179,12 +179,14 @@ export function AdminDashboard() {
     const weekReservations = activeReservations.filter((item) => weekDays.includes(item.date));
     const todayReservations = activeReservations.filter((item) => item.date === today);
     const nowKey = `${today} ${new Date().toTimeString().slice(0, 5)}`;
-    const upcoming = activeReservations
+    const upcomingReservations = activeReservations
       .filter((item) => `${item.date} ${item.endTime}` > nowKey)
-      .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`))
-      .slice(0, 5);
+      .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+    const upcoming = upcomingReservations.slice(0, 5);
     const monthKey = today.slice(0, 7);
-    const revenue = state.payments.filter((item) => item.status === 'Aprovado' && (item.paidAt ?? today).slice(0, 7) === monthKey).reduce((sum, item) => sum + item.amount, 0);
+    const revenue = state.payments
+      .filter((item) => item.status === 'Aprovado' && item.paidAt && toLocalIsoDate(item.paidAt).slice(0, 7) === monthKey)
+      .reduce((sum, item) => sum + item.amount, 0);
     const occupiedHours = weekReservations.reduce((sum, item) => sum + Math.max(0, minutesBetween(item.startTime, item.endTime)) / 60, 0);
     const [fallbackOpening = '08:00', fallbackClosing = '22:00'] = state.settings.hours.split(' - ').map((value) => value.trim());
     const openingTime = state.settings.openingTime ?? fallbackOpening;
@@ -196,23 +198,18 @@ export function AdminDashboard() {
     const operatingDaysInWeek = weekDays.filter((day) => operatingDays.has(weekdayKeys[new Date(`${day}T12:00:00`).getDay()])).length;
     const totalAvailableHours = Math.max(1, state.courts.filter((court) => court.status === 'Disponível').length * dailyAvailableHours * operatingDaysInWeek);
     const occupancy = Math.min(100, Math.round((occupiedHours / totalAvailableHours) * 100));
-    const cancellations = state.reservations.filter((item) => item.status === 'Cancelada').length;
+    const cancellations = state.reservations.filter((item) => item.status === 'Cancelada' && item.date.slice(0, 7) === monthKey).length;
     const byStatus = reservationStatuses.map((status) => ({ name: status, value: state.reservations.filter((item) => item.status === status).length }));
     const byModality = aggregateReservationsByModality(activeReservations, [
       ...state.modalityCatalog.filter((item) => item.active).map((item) => item.name),
       ...state.courts.map((court) => court.modality)
     ]);
-    const approvedRevenue = new Map(
-      state.payments
-        .filter((payment) => payment.status === 'Aprovado')
-        .map((payment) => [payment.reservationId, payment.amount])
-    );
     const daily = weekDays.map((day) => ({
       day: sentenceCase(new Date(`${day}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short' })),
       reservas: weekReservations.filter((item) => item.date === day).length,
-      receita: weekReservations
-        .filter((item) => item.date === day)
-        .reduce((sum, item) => sum + (approvedRevenue.get(item.id) ?? 0), 0)
+      receita: state.payments
+        .filter((payment) => payment.status === 'Aprovado' && payment.paidAt && toLocalIsoDate(payment.paidAt) === day)
+        .reduce((sum, payment) => sum + payment.amount, 0)
     }));
     const peakHours = aggregatePeakHours(activeReservations, 6);
     const mostBookedCourt = [...state.courts]
@@ -223,7 +220,7 @@ export function AdminDashboard() {
     const maxDailyReservations = Math.max(1, ...daily.map((item) => item.reservas));
     const maxDailyRevenue = Math.max(100, ...daily.map((item) => item.receita));
 
-    return { todayReservations, weekReservations, upcoming, revenue, occupancy, cancellations, byStatus, byModality, visibleModalities, daily, peakHours, mostBookedCourt, maxDailyReservations, maxDailyRevenue };
+    return { todayReservations, weekReservations, upcoming, upcomingTotal: upcomingReservations.length, revenue, occupancy, cancellations, byStatus, byModality, visibleModalities, daily, peakHours, mostBookedCourt, maxDailyReservations, maxDailyRevenue };
   }, [state.courts, state.modalityCatalog, state.payments, state.reservations, state.settings]);
 
   const executives: Array<[string, string, LucideIcon, 'neon' | 'cyan' | 'amber' | 'danger']> = [
@@ -241,8 +238,8 @@ export function AdminDashboard() {
         <StatCard title="Reservas da semana" value={data.weekReservations.length} hint="Segunda a domingo" icon={CalendarClock} tone="cyan" />
         <StatCard title="Taxa de ocupação" value={`${data.occupancy}%`} hint="Horas ocupadas ÷ horas disponíveis" icon={TrendingUp} tone="neon" />
         <StatCard title="Receita do mês" value={currency(data.revenue)} hint="Somente pagamentos aprovados" icon={Banknote} tone="amber" />
-        <StatCard title="Cancelamentos" value={data.cancellations} hint="Total no período demonstrado" icon={XCircle} tone="danger" />
-        <StatCard title="Próximas reservas" value={data.upcoming.length} hint="Sem incluir horários passados" icon={Clock3} tone="cyan" />
+        <StatCard title="Cancelamentos" value={data.cancellations} hint="No mês atual" icon={XCircle} tone="danger" />
+        <StatCard title="Próximas reservas" value={data.upcomingTotal} hint="Todas as reservas futuras" icon={Clock3} tone="cyan" />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-4">
@@ -251,7 +248,7 @@ export function AdminDashboard() {
 
       <div className="mt-4 grid min-w-0 items-stretch gap-4 xl:grid-cols-[minmax(0,.9fr)_minmax(0,1.3fr)]">
         <section className="glass-panel flex h-full min-w-0 flex-col rounded-lg p-5">
-          <SectionTitle title="Próximas reservas" action={<StatusBadge status="Confirmada" compact />} />
+          <SectionTitle title="Próximas reservas" action={data.upcomingTotal > 0 ? <span className="rounded-full border border-line bg-[var(--surface-1)] px-2.5 py-1 text-xs font-black text-muted">{data.upcoming.length} de {data.upcomingTotal}</span> : undefined} />
           <div className="grid flex-1 content-start gap-3">
             {data.upcoming.map((reservation) => (
               <div key={reservation.id} className="app-card flex min-w-0 flex-wrap items-center gap-3 p-3 sm:flex-nowrap">
@@ -401,6 +398,7 @@ export function AdminAgendaPage() {
   const { user } = useAuth();
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Reservation | null>(null);
   const [reservationDraft, setReservationDraft] = useState<Partial<ReservationFormInput>>({});
   const [courtFilter, setCourtFilter] = useState('Todas');
   const [modalityFilter, setModalityFilter] = useState<Modality | 'Todas'>('Todas');
@@ -431,10 +429,13 @@ export function AdminAgendaPage() {
       />
       <WeeklyCalendar reservations={state.reservations} courtFilter={courtFilter} modalityFilter={modalityFilter} onReservationClick={setSelected} onNewReservation={(initialValues) => { setReservationDraft(initialValues ?? {}); setCreating(true); }} />
       <Modal title="Detalhes da reserva" open={Boolean(selected)} onClose={() => setSelected(null)}>
-        {selected && <ReservationDetails reservation={selected} />}
+        {selected && <div className="grid gap-4"><ReservationDetails reservation={selected} />{selected.status === 'Pendente' && new Date(`${selected.date}T${selected.startTime}:00`).getTime() > Date.now() && <button className="ghost-button inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 font-bold" onClick={() => { setEditing(selected); setSelected(null); }}><Edit3 className="h-4 w-4" />Editar reserva</button>}</div>}
       </Modal>
       <Modal title="Nova reserva" open={creating} onClose={() => setCreating(false)}>
         {user && <ReservationForm actor={user} initialValues={reservationDraft} onCreated={() => { setCreating(false); setReservationDraft({}); }} />}
+      </Modal>
+      <Modal title="Editar reserva" open={Boolean(editing)} onClose={() => setEditing(null)}>
+        {user && editing && <ReservationForm actor={user} reservation={editing} onCreated={() => setEditing(null)} />}
       </Modal>
     </>
   );
@@ -586,6 +587,7 @@ export function AdminReservationsPage() {
   const [status, setStatus] = useState<ReservationStatus | 'Todos'>('Todos');
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Reservation | null>(null);
   const [paying, setPaying] = useState<Reservation | null>(null);
   const [canceling, setCanceling] = useState<Reservation | null>(null);
   const [toast, setToast] = useState('');
@@ -675,13 +677,14 @@ export function AdminReservationsPage() {
                   <td className="font-black">{reservation.code}</td>
                   <td><span className="flex items-center gap-2"><Avatar name={reservation.clientName} src={state.users.find((item) => item.id === reservation.clientId)?.profile.photo} size={32} /><span>{reservation.clientName}</span></span></td>
                   <td>{reservation.courtName}</td>
-                  <td>{reservation.date}</td>
+                  <td>{new Date(`${reservation.date}T12:00:00`).toLocaleDateString('pt-BR')}</td>
                   <td>{reservation.startTime} - {reservation.endTime}</td>
                   <td>{currency(reservation.totalValue)}</td>
                   <td><StatusBadge status={reservation.status} compact /></td>
                   <td>
                     <div className="flex items-center gap-2">
                       {reservationTransitions[reservation.status].length > 0 && <select className="form-control min-w-36 py-2 text-xs" value="" disabled={statusUpdating === reservation.id} onChange={(event) => { if (event.target.value) void updateStatus(reservation, event.target.value as ReservationStatus); }} aria-label={`Alterar status de ${reservation.code}`}><option value="">Alterar status</option>{reservationTransitions[reservation.status].map((item) => <option key={item} value={item}>{item}</option>)}</select>}
+                      <UiTooltip content={reservation.status === 'Pendente' ? 'Editar reserva' : 'Somente reservas pendentes podem ser editadas'}><button className="ghost-button rounded-lg p-2" onClick={() => setEditing(reservation)} aria-label={`Editar reserva ${reservation.code}`} disabled={reservation.status !== 'Pendente' || new Date(`${reservation.date}T${reservation.startTime}:00`).getTime() <= Date.now()}><Edit3 className="h-4 w-4" /></button></UiTooltip>
                       <UiTooltip content="Visualizar"><button className="ghost-button rounded-lg p-2" onClick={() => setSelected(reservation)} aria-label="Visualizar reserva"><Eye className="h-4 w-4" /></button></UiTooltip>
                       <UiTooltip content={reservation.status === 'Pendente' ? 'Registrar pagamento' : 'Pagamento indisponível neste status'}><button className="ghost-button rounded-lg p-2" onClick={() => setPaying(reservation)} aria-label="Registrar pagamento" disabled={reservation.status !== 'Pendente'}><CreditCard className="h-4 w-4" /></button></UiTooltip>
                       <UiTooltip content="Cancelar"><button className="ghost-button rounded-lg p-2" onClick={() => requestCancel(reservation)} aria-label="Cancelar reserva" disabled={['Cancelada', 'Concluída'].includes(reservation.status)}><XCircle className="h-4 w-4" /></button></UiTooltip>
@@ -706,6 +709,7 @@ export function AdminReservationsPage() {
       </div>
       <Modal title="Detalhes da reserva" open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <ReservationDetails reservation={selected} />}</Modal>
       <Modal title="Nova reserva" open={creating} onClose={() => setCreating(false)}>{user && <ReservationForm actor={user} onCreated={() => { setCreating(false); setToastTone('success'); setToast('Reserva criada com sucesso.'); }} />}</Modal>
+      <Modal title="Editar reserva" open={Boolean(editing)} onClose={() => setEditing(null)}>{user && editing && <ReservationForm actor={user} reservation={editing} onCreated={() => { setEditing(null); setToastTone('success'); setToast(`Reserva ${editing.code} atualizada com sucesso.`); }} />}</Modal>
       <Modal title="Pagamento demo" open={Boolean(paying)} onClose={() => setPaying(null)}>{paying && <PaymentFlow reservation={paying} onPaid={() => { setPaying(null); setToastTone('success'); setToast('Pagamento aprovado e reserva confirmada.'); }} />}</Modal>
       <ConfirmDialog open={Boolean(canceling)} title="Cancelar reserva" description={`Confirme o cancelamento da reserva ${canceling?.code ?? ''}. Esta ação atualiza o status e o pagamento vinculado.`} confirmLabel="Cancelar reserva" onClose={() => setCanceling(null)} onConfirm={confirmCancel} />
       <Toast message={toast} tone={toastTone} onClose={() => setToast('')} />
@@ -793,91 +797,141 @@ export function AdminPaymentsPage() {
 
 export function AdminReportsPage() {
   const { state } = useAppData();
-  const monthly = useMemo(() => Array.from({ length: 6 }, (_, reverseIndex) => {
+  const [startDate, setStartDate] = useState(() => {
     const date = new Date();
     date.setDate(1);
-    date.setMonth(date.getMonth() - (5 - reverseIndex));
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-    return {
-      month: date.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''),
-      receita: state.payments.filter((payment) => payment.status === 'Aprovado' && (payment.paidAt ?? '').slice(0, 7) === key).reduce((sum, payment) => sum + payment.amount, 0),
-      reservas: state.reservations.filter((reservation) => reservation.status !== 'Cancelada' && reservation.date.slice(0, 7) === key).length
-    };
-  }), [state.payments, state.reservations]);
-  const currentMonth = todayIso().slice(0, 7);
-  const occupancyByCourt = state.courts.map((court) => {
-    const hours = state.reservations.filter((reservation) => reservation.courtId === court.id && reservation.date.startsWith(currentMonth) && reservation.status !== 'Cancelada').reduce((sum, reservation) => sum + Math.max(0, minutesBetween(reservation.startTime, reservation.endTime)) / 60, 0);
-    return { court, percent: Math.min(100, Math.round((hours / (14 * 30)) * 100)), hours };
+    date.setMonth(date.getMonth() - 5);
+    return toLocalIsoDate(date);
   });
-  const peakHours = Array.from(state.reservations.filter((item) => item.status !== 'Cancelada').reduce((map, item) => map.set(item.startTime, (map.get(item.startTime) ?? 0) + 1), new Map<string, number>())).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([hour]) => hour);
-  const activeClients = Array.from(state.reservations.reduce((map, item) => map.set(item.clientName, (map.get(item.clientName) ?? 0) + 1), new Map<string, number>())).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name);
-  const reservationsByModality = aggregateReservationsByModality(state.reservations.filter((item) => item.status !== 'Cancelada'));
-  const exportFile = (name: string, content: string, type: string) => {
-    const url = URL.createObjectURL(new Blob(['\ufeff', content], { type }));
+  const [endDate, setEndDate] = useState(todayIso);
+  const report = useMemo(() => buildReportAnalytics({
+    reservations: state.reservations,
+    payments: state.payments,
+    courts: state.courts,
+    settings: state.settings,
+    startDate,
+    endDate
+  }), [endDate, startDate, state.courts, state.payments, state.reservations, state.settings]);
+  const periodLabel = report.validPeriod
+    ? `${new Date(`${startDate}T12:00:00`).toLocaleDateString('pt-BR')} a ${new Date(`${endDate}T12:00:00`).toLocaleDateString('pt-BR')}`
+    : 'Período inválido';
+  const paymentsByReservation = useMemo(() => new Map(
+    state.payments.map((payment) => [payment.reservationId, payment])
+  ), [state.payments]);
+  const reportHeader = ['Código', 'Cliente', 'Quadra', 'Modalidade', 'Data', 'Início', 'Fim', 'Status da reserva', 'Valor', 'Status do pagamento', 'Pago em'];
+  const rows = report.filteredReservations.map((reservation) => {
+    const payment = paymentsByReservation.get(reservation.id);
+    return [
+      reservation.code,
+      reservation.clientName,
+      reservation.courtName,
+      reservation.modality,
+      reservation.date,
+      reservation.startTime,
+      reservation.endTime,
+      reservation.status,
+      reservation.totalValue.toFixed(2).replace('.', ','),
+      payment?.status ?? 'Sem pagamento',
+      payment?.paidAt ? toLocalIsoDate(payment.paidAt) : ''
+    ];
+  });
+  const csv = buildSafeCsv([reportHeader, ...rows]);
+  const exportFile = () => {
+    if (!report.validPeriod) return;
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = name;
+    link.download = `playspace-relatorio-${startDate}-a-${endDate}.csv`;
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   };
-  const reportHeader = ['Código', 'Cliente', 'Quadra', 'Modalidade', 'Data', 'Início', 'Fim', 'Status', 'Valor'];
-  const rows = state.reservations.map((reservation) => [reservation.code, reservation.clientName, reservation.courtName, reservation.modality, reservation.date, reservation.startTime, reservation.endTime, reservation.status, reservation.totalValue.toFixed(2)]);
-  const csv = [reportHeader, ...rows].map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(';')).join('\n');
-  const excelTable = `<html><meta charset="utf-8"><body><h1>PlaySpace — Relatório de reservas</h1><p>Gerado em ${new Date().toLocaleString('pt-BR')}</p><table border="1">${[reportHeader, ...rows].map((row) => `<tr>${row.map((cell) => `<td>${String(cell)}</td>`).join('')}</tr>`).join('')}</table></body></html>`;
+  const setCurrentMonth = () => {
+    const now = new Date();
+    setStartDate(toLocalIsoDate(new Date(now.getFullYear(), now.getMonth(), 1, 12)));
+    setEndDate(todayIso());
+  };
+  const setLastSixMonths = () => {
+    const date = new Date();
+    date.setDate(1);
+    date.setMonth(date.getMonth() - 5);
+    setStartDate(toLocalIsoDate(date));
+    setEndDate(todayIso());
+  };
   return (
-    <>
+    <div className="report-print-area">
       <PageHeader
         title="Relatórios"
-        subtitle="Receita, ocupação, modalidades, horários de pico e exportações."
+        subtitle="Receita liquidada, ocupação, modalidades e comportamento operacional com dados persistidos."
         action={
-          <div className="flex flex-wrap gap-2 print:hidden">
-            <button className="ghost-button inline-flex items-center gap-2 rounded-lg px-4 py-2 font-bold" onClick={() => window.print()}><Printer className="h-4 w-4" />Imprimir / PDF</button>
-            <button className="ghost-button inline-flex items-center gap-2 rounded-lg px-4 py-2 font-bold" onClick={() => exportFile('playspace-relatorio.xls', excelTable, 'application/vnd.ms-excel')}><FileSpreadsheet className="h-4 w-4" />Excel</button>
-            <button className="ghost-button inline-flex items-center gap-2 rounded-lg px-4 py-2 font-bold" onClick={() => exportFile('playspace-relatorio.csv', csv, 'text/csv;charset=utf-8')}><Download className="h-4 w-4" />CSV</button>
+          <div className="no-print flex flex-wrap gap-2 print:hidden">
+            <button className="ghost-button inline-flex items-center gap-2 rounded-lg px-4 py-2 font-bold" disabled={!report.validPeriod} onClick={() => window.print()}><Printer className="h-4 w-4" />Imprimir / PDF</button>
+            <button className="ghost-button inline-flex items-center gap-2 rounded-lg px-4 py-2 font-bold" disabled={!report.validPeriod} onClick={exportFile}><Download className="h-4 w-4" />Exportar CSV</button>
           </div>
         }
       />
+      <section className="no-print mb-4 rounded-lg border border-line bg-[var(--surface-1)] p-4 print:hidden" aria-label="Filtros do relatório">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] xl:items-end">
+          <label className="grid gap-2 text-sm font-semibold">Data inicial<input className="form-control" type="date" value={startDate} max={endDate} onChange={(event) => setStartDate(event.target.value)} /></label>
+          <label className="grid gap-2 text-sm font-semibold">Data final<input className="form-control" type="date" value={endDate} min={startDate} max={todayIso()} onChange={(event) => setEndDate(event.target.value)} /></label>
+          <div className="flex flex-wrap gap-2"><button className="ghost-button min-h-11 rounded-lg px-3 py-2 text-sm font-bold" type="button" onClick={setCurrentMonth}>Este mês</button><button className="ghost-button min-h-11 rounded-lg px-3 py-2 text-sm font-bold" type="button" onClick={setLastSixMonths}>Últimos 6 meses</button></div>
+        </div>
+        {!report.validPeriod
+          ? <p className="mt-3 text-sm font-semibold text-[var(--danger)]" role="alert">Informe um período válido, com a data inicial anterior à data final.</p>
+          : <p className="mt-3 text-xs text-muted">{periodLabel} · {report.operatingDateCount} {report.operatingDateCount === 1 ? 'dia de funcionamento' : 'dias de funcionamento'} · {report.availableHoursPerCourt.toFixed(1)}h disponíveis por quadra</p>}
+      </section>
+
+      <p className="mb-4 text-sm text-muted">Período analisado: <strong className="text-[var(--text)]">{periodLabel}</strong></p>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard title="Receita aprovada" value={currency(report.approvedRevenue)} hint={`${report.approvedPayments.length} pagamentos liquidados no período`} icon={Banknote} tone="neon" />
+        <StatCard title="Reservas realizadas" value={report.occupiedReservations.length} hint="Exclui cancelamentos" icon={CalendarDays} tone="cyan" />
+        <StatCard title="Ocupação média" value={`${report.averageOccupancy}%`} hint="Capacidade horária configurada" icon={TrendingUp} tone="amber" />
+        <StatCard title="Cancelamentos" value={report.cancelledReservations.length} hint="Reservas canceladas no período" icon={XCircle} tone="danger" />
+      </div>
+
       <div className="grid gap-4 xl:grid-cols-2">
-        <section className="glass-panel rounded-lg p-5">
+        <section className="glass-panel mt-4 rounded-lg p-5">
           <SectionTitle title="Receita por mês" />
           <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={monthly}>
-                <CartesianGrid stroke="var(--line)" />
-                <XAxis dataKey="month" stroke="var(--muted)" />
-                <YAxis yAxisId="reservas" stroke="var(--info)" allowDecimals={false} />
-                <YAxis yAxisId="receita" orientation="right" stroke="var(--primary)" tickFormatter={(value) => `R$ ${value}`} />
-                <RechartsTooltip contentStyle={chartTooltip} formatter={(value, name) => name === 'receita' ? [currency(Number(value)), 'Receita aprovada'] : [value, 'Reservas']} />
-                <Legend formatter={(value) => value === 'receita' ? 'Receita aprovada' : 'Reservas'} />
-                <Line yAxisId="receita" dataKey="receita" stroke="var(--primary)" strokeWidth={3} />
-                <Line yAxisId="reservas" dataKey="reservas" stroke="var(--info)" strokeWidth={3} />
-              </LineChart>
-            </ResponsiveContainer>
+            {report.monthly.length === 0
+              ? <ChartEmptyState description="Selecione um período válido para visualizar a evolução." />
+              : <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={report.monthly} margin={{ top: 8, right: 6, bottom: 4, left: 0 }}>
+                  <CartesianGrid stroke="var(--line)" strokeDasharray="3 5" vertical={false} />
+                  <XAxis dataKey="month" stroke="var(--muted)" tickLine={false} axisLine={false} />
+                  <YAxis yAxisId="reservas" stroke="var(--info)" allowDecimals={false} tickLine={false} axisLine={false} />
+                  <YAxis yAxisId="receita" orientation="right" stroke="var(--primary)" tickFormatter={(value) => `R$ ${Number(value).toLocaleString('pt-BR', { notation: 'compact' })}`} tickLine={false} axisLine={false} />
+                  <RechartsTooltip contentStyle={chartTooltip} formatter={(value, name) => name === 'receita' ? [currency(Number(value)), 'Receita aprovada'] : [value, 'Reservas']} />
+                  <Legend formatter={(value) => value === 'receita' ? 'Receita aprovada' : 'Reservas'} />
+                  <Line yAxisId="receita" type="monotone" dataKey="receita" stroke="var(--primary)" strokeWidth={3} dot={{ r: 3 }} />
+                  <Line yAxisId="reservas" type="monotone" dataKey="reservas" stroke="var(--info)" strokeWidth={3} dot={{ r: 3 }} />
+                </LineChart>
+              </ResponsiveContainer>}
           </div>
         </section>
-        <section className="glass-panel rounded-lg p-5">
+        <section className="glass-panel mt-4 rounded-lg p-5">
           <SectionTitle title="Ocupação por quadra" />
           <div className="grid gap-3">
-            {occupancyByCourt.map(({ court, percent, hours }) => {
+            {report.occupancyByCourt.map(({ court, percent, hours, availableHours }) => {
               return (
                 <div key={court.id}>
-                  <div className="mb-1 flex justify-between text-sm"><span>{court.name}</span><span>{percent}% · {hours.toFixed(1)}h</span></div>
+                  <div className="mb-1 flex flex-wrap justify-between gap-2 text-sm"><span>{court.name}</span><span>{percent}% · {hours.toFixed(1)}h de {availableHours.toFixed(1)}h</span></div>
                   <div className="h-2 rounded-full bg-[var(--surface-2)]"><div className="h-full rounded-full bg-neon transition-all" style={{ width: `${percent}%` }} /></div>
                 </div>
               );
             })}
+            {report.occupancyByCourt.length === 0 && <EmptyState title="Nenhuma quadra cadastrada" description="Cadastre uma quadra para calcular a ocupação do período." />}
           </div>
         </section>
       </div>
       <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {[
-          ['Horários de pico', peakHours.length ? peakHours.join(', ') : 'Sem dados no período'],
-          ['Clientes mais ativos', activeClients.length ? activeClients.join(', ') : 'Sem dados no período'],
-          ['Reservas por modalidade', reservationsByModality.length ? reservationsByModality.map((item) => `${item.name} (${item.reservas})`).join(', ') : 'Sem dados no período'],
-          ['Cancelamentos', String(state.reservations.filter((item) => item.status === 'Cancelada').length)]
+          ['Horários de pico', report.peakHours.length ? report.peakHours.map((item) => `${item.hour} (${item.reservas})`).join(', ') : 'Sem dados no período'],
+          ['Clientes mais ativos', report.activeClients.length ? report.activeClients.map((item) => `${item.name} (${item.reservations})`).join(', ') : 'Sem dados no período'],
+          ['Reservas por modalidade', report.reservationsByModality.length ? report.reservationsByModality.map((item) => `${item.name} (${item.reservas})`).join(', ') : 'Sem dados no período'],
+          ['Pagamentos', `${report.approvedPayments.length} aprovados · ${report.pendingPayments.length} pendentes`]
         ].map(([title, value]) => <div key={title} className="soft-panel card-hover rounded-lg p-5"><p className="text-sm text-muted">{title}</p><strong className="mt-2 block text-xl">{value}</strong></div>)}
       </div>
-    </>
+    </div>
   );
 }
 

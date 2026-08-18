@@ -1,4 +1,4 @@
-import { Bell, CalendarCheck, CheckCheck, CreditCard, Sparkles, Trash2, Volleyball } from 'lucide-react';
+import { Bell, CalendarCheck, CheckCheck, CreditCard, LoaderCircle, Sparkles, Trash2, Volleyball } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useAppData } from '../contexts/AppDataContext';
@@ -24,8 +24,10 @@ const relativeTime = (iso: string) => {
 };
 
 export function NotificationBell({ user, onNavigate }: { user: User; onNavigate?: (path: string) => void }) {
-  const { state, markNotificationRead, clearNotifications } = useAppData();
+  const { state, markNotificationRead, markAllNotificationsRead, clearNotifications } = useAppData();
   const [open, setOpen] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [error, setError] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
   const panelId = `notifications-${useId().replace(/:/g, '')}`;
   const list = state.notifications[user.id] ?? [];
@@ -81,8 +83,8 @@ export function NotificationBell({ user, onNavigate }: { user: User; onNavigate?
             </div>
             <div className="flex gap-2">
               {unread > 0 && (
-                <button className="ghost-button rounded-lg p-2" onClick={() => list.filter((item) => !item.read).forEach((item) => markNotificationRead(item.id, user.id))} aria-label="Marcar todas como lidas">
-                  <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                <button className="ghost-button rounded-lg p-2 disabled:opacity-60" disabled={markingAll} onClick={async () => { setError(''); setMarkingAll(true); try { await markAllNotificationsRead(user.id); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível atualizar as notificações.'); } finally { setMarkingAll(false); } }} aria-label="Marcar todas como lidas">
+                  {markingAll ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCheck className="h-4 w-4" aria-hidden="true" />}
                 </button>
               )}
               <button className="ghost-button rounded-lg p-2" onClick={() => clearNotifications(user.id)} aria-label="Limpar notificações">
@@ -90,6 +92,7 @@ export function NotificationBell({ user, onNavigate }: { user: User; onNavigate?
               </button>
             </div>
           </div>
+          {error && <p className="mb-3 rounded-lg border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-xs text-[var(--danger)]" role="alert">{error}</p>}
           <div className="max-h-96 space-y-2 overflow-auto pr-1 scrollbar-thin">
             {list.length === 0 && <p className="rounded-lg border border-line p-4 text-sm text-muted">Nenhuma notificação no momento.</p>}
             {list.map((item) => {
