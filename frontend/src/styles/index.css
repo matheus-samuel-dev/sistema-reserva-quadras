@@ -390,6 +390,20 @@ textarea:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.payments-summary-grid {
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+.payments-summary-grid > article {
+  min-width: 0;
+  height: 100%;
+}
+
+.payments-summary-grid .metric-value {
+  white-space: nowrap;
+  font-size: clamp(1.25rem, 1.2vw, 1.4375rem);
+}
+
 .skeleton {
   position: relative;
   overflow: hidden;

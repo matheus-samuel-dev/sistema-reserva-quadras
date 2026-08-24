@@ -760,7 +760,7 @@ export function AdminPaymentsPage() {
   return (
     <>
       <PageHeader title="Pagamentos" subtitle="Controle de PIX, cartões, comprovantes e estornos demonstrativos com trilha de auditoria." />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+      <div className="payments-summary-grid grid gap-4 sm:grid-cols-2 xl:grid-cols-3 min-[1900px]:grid-cols-6">
         <StatCard title="Receita aprovada" value={currency(revenue)} hint="Pagamentos demonstrativos" icon={Banknote} tone="neon" />
         <StatCard title="Ticket médio" value={currency(averageTicket)} hint="Média dos aprovados" icon={TrendingUp} tone="cyan" />
         {(['Aprovado', 'Pendente', 'Recusado', 'Cancelado'] as const).map((status) => <StatCard key={status} title={status} value={state.payments.filter((payment) => payment.status === status).length} icon={CreditCard} tone={status === 'Aprovado' ? 'neon' : status === 'Pendente' ? 'amber' : 'danger'} />)}
