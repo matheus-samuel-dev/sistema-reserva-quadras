@@ -2,6 +2,10 @@
 
 PlaySpace é uma aplicação full stack para administrar arenas esportivas e conectar jogadores. O projeto resolve um problema operacional real: concentrar disponibilidade, reservas, agenda, pagamentos demonstrativos, clientes, campeonatos e comunidade em uma única fonte de dados, com experiências distintas para administração e jogador.
 
+**[Testar o PlaySpace no navegador](https://matheus-samuel-projetos.supertarragon256.chatgpt.site/playspace/)** · [Todas as demonstrações](https://matheus-samuel-projetos.supertarragon256.chatgpt.site/)
+
+Confira os horários disponíveis, simule uma reserva e acompanhe a ocupação das quadras. A demonstração usa dados fictícios e funciona no navegador, sem cadastro. Para testar a API e o banco de dados, execute o projeto localmente.
+
 Mais do que um catálogo de telas, o sistema implementa regras de negócio no backend, persistência relacional, autenticação e autorização por perfil, métricas calculadas a partir dos registros persistidos, execução conteinerizada e dados de demonstração coerentes para portfólio.
 
 ![Landing page do PlaySpace](docs/screenshots/landing-desktop.webp)
@@ -91,6 +95,8 @@ Mais do que um catálogo de telas, o sistema implementa regras de negócio no ba
 - avaliações exigem uma reserva concluída do próprio jogador e são únicas por reserva.
 
 ## Dados de demonstração
+
+Os dados a seguir são para a execução local. Para acessar a demonstração pública, use o link no início deste arquivo.
 
 O profile Spring `demo` prepara uma pequena operação esportiva coerente para apresentação. O conjunto de referência contém:
 
